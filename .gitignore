@@ -1,0 +1,6 @@
+guide.md
+dist/
+data/
+.env
+.DS_Store
+/airspace

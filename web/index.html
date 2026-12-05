@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Légtér</title>
+  <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/static/app.css?v={{.V}}">
+</head>
+<body>
+  <div id="app">
+    <div id="map"></div>
+    <aside id="panel">
+      <div id="topline">
+        <div id="clock">
+          <span id="time">--:--</span>
+          <span id="date"></span>
+        </div>
+        <div id="weather">
+          <div class="wx-main"><span id="wx-temp">–</span> <span id="wx-desc">…</span></div>
+          <div id="wx-line" class="muted"></div>
+        </div>
+      </div>
+      <div id="wx-metar" class="metar hidden"><span id="wx-cat" class="cat"></span><code id="wx-raw"></code></div>
+
+      <section id="focus" class="card hidden">
+        <div class="focus-head">
+          <div class="focus-title">
+            <h2 id="f-callsign"></h2>
+            <div id="f-airline" class="muted"></div>
+          </div>
+          <span id="f-mode" class="mode"></span>
+        </div>
+        <div class="photo-box">
+          <img id="f-photo" alt="" class="hidden">
+          <div id="f-photo-empty" class="photo-empty"></div>
+          <span id="f-credit" class="credit hidden">Fotó: airport-data.com</span>
+        </div>
+        <div id="f-route" class="route hidden">
+          <div class="ap"><b id="f-orig-code"></b><span id="f-orig-city"></span></div>
+          <span class="arrow">→</span>
+          <div class="ap right"><b id="f-dest-code"></b><span id="f-dest-city"></span></div>
+        </div>
+        <div id="f-data" class="kv-grid"></div>
+        <div class="progress"><div id="f-progress"></div></div>
+      </section>
+      <section id="focus-empty" class="card muted">Nincs gép a környéken.</section>
+
+      <section id="list-card" class="card">
+        <h2>Közeli gépek <span id="count"></span></h2>
+        <ol id="aircraft-list"></ol>
+      </section>
+
+      <footer id="status">Indulás…</footer>
+    </aside>
+  </div>
+
+  <div id="settings" class="overlay hidden">
+    <form id="settings-form" class="sheet settings" novalidate autocomplete="off">
+      <h2>Beállítások</h2>
+      <fieldset>
+        <legend>Figyelt terület</legend>
+        <div class="row2">
+          <label>Szélesség<input id="s-lat" inputmode="decimal" placeholder="pl. 47.4979"></label>
+          <label>Hosszúság<input id="s-lon" inputmode="decimal" placeholder="pl. 19.0402"></label>
+        </div>
+        <p class="hint muted">Egyben is bemásolhatod, pl. „47.4979, 19.0402”.</p>
+        <div class="btn-row">
+          <button type="button" id="s-mapcenter">A térkép közepe</button>
+          <button type="button" id="s-geo" class="hidden">Saját helyem</button>
+        </div>
+        <div class="row2">
+          <label>Sugár (km)<input id="s-radius" type="number" min="1" max="463" step="1"></label>
+          <label>METAR állomás<input id="s-metar" maxlength="4" autocapitalize="characters" placeholder="pl. LHBP"></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Kijelzés</legend>
+        <div class="row2">
+          <label>Kiemelt gép váltása (mp)<input id="s-rotate" type="number" min="3" max="600" step="1"></label>
+          <label class="check"><input id="s-radar" type="checkbox"> Esőradar</label>
+        </div>
+      </fieldset>
+      <p id="s-msg" class="msg hidden"></p>
+      <div class="btn-row end">
+        <button type="button" id="s-reset" class="ghost hidden">Visszaállítás (.env)</button>
+        <button type="button" id="s-cancel">Mégse</button>
+        <button type="submit" class="primary">Mentés</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="maps" class="overlay hidden">
+    <div class="sheet">
+      <h2>Térkép</h2>
+      <div id="map-list" class="map-list"></div>
+    </div>
+  </div>
+
+  <div id="bright" class="overlay hidden">
+    <div class="sheet">
+      <h2>Fényerő <span id="bright-val"></span></h2>
+      <input type="range" id="bright-range" min="5" max="100" step="1">
+      <div class="presets">
+        <button data-p="10">10%</button>
+        <button data-p="30">30%</button>
+        <button data-p="60">60%</button>
+        <button data-p="100">100%</button>
+      </div>
+      <p id="bright-msg" class="muted hidden"></p>
+    </div>
+  </div>
+
+  <script id="ft-config" type="application/json">{{.Config}}</script>
+  <script src="/static/vendor/leaflet/leaflet.js"></script>
+  <script src="/static/app.js?v={{.V}}"></script>
+</body>
+</html>

@@ -1,0 +1,197 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"net/url"
+	"strconv"
+	"sync"
+	"time"
+)
+
+// A tesztek felülírhatják őket.
+var (
+	openMeteoURL  = "https://api.open-meteo.com/v1/forecast"
+	metarURL      = "https://aviationweather.gov/api/data/metar"
+	rainViewerURL = "https://api.rainviewer.com/public/weather-maps.json"
+)
+
+const openMeteoFields = "temperature_2m,relative_humidity_2m,apparent_temperature,weather_code," +
+	"cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m"
+
+type Metar struct {
+	Station        string `json:"station"`
+	Raw            string `json:"raw"`
+	FlightCategory string `json:"flight_category"`
+	ObsTime        any    `json:"obs_time"`
+}
+
+type Radar struct {
+	Host string `json:"host"`
+	Path string `json:"path"`
+	Time int64  `json:"time"`
+}
+
+type WeatherSnapshot struct {
+	Updated    *float64          `json:"updated"`
+	Current    map[string]any    `json:"current"`
+	Metar      *Metar            `json:"metar"`
+	Radar      *Radar            `json:"radar"`
+	Errors     map[string]string `json:"errors"`
+	ServerTime float64           `json:"server_time"`
+}
+
+func fetchCurrentWeather(client *http.Client, v LiveValues) (map[string]any, error) {
+	if !v.HasCenter {
+		return map[string]any{}, nil
+	}
+	q := url.Values{}
+	q.Set("latitude", strconv.FormatFloat(v.CenterLat, 'f', -1, 64))
+	q.Set("longitude", strconv.FormatFloat(v.CenterLon, 'f', -1, 64))
+	q.Set("current", openMeteoFields)
+	q.Set("wind_speed_unit", "kmh")
+	q.Set("timezone", "auto")
+	var data struct {
+		Current map[string]any `json:"current"`
+	}
+	if err := getJSON(client, openMeteoURL+"?"+q.Encode(), &data); err != nil {
+		return nil, err
+	}
+	if data.Current == nil {
+		data.Current = map[string]any{}
+	}
+	return data.Current, nil
+}
+
+func fetchMetar(client *http.Client, station string) (*Metar, error) {
+	if station == "" {
+		return nil, nil
+	}
+	var data []struct {
+		IcaoID  string `json:"icaoId"`
+		RawOb   string `json:"rawOb"`
+		FltCat  string `json:"fltCat"`
+		ObsTime any    `json:"obsTime"`
+	}
+	err := getJSON(client, metarURL+"?"+url.Values{"ids": {station}, "format": {"json"}}.Encode(), &data)
+	if errors.Is(err, errNoContent) || (err == nil && len(data) == 0) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	m := data[0]
+	if m.IcaoID == "" {
+		m.IcaoID = station
+	}
+	return &Metar{Station: m.IcaoID, Raw: m.RawOb, FlightCategory: m.FltCat, ObsTime: m.ObsTime}, nil
+}
+
+func fetchRadar(client *http.Client) (*Radar, error) {
+	var data struct {
+		Host  string `json:"host"`
+		Radar struct {
+			Past []struct {
+				Time int64  `json:"time"`
+				Path string `json:"path"`
+			} `json:"past"`
+		} `json:"radar"`
+	}
+	if err := getJSON(client, rainViewerURL, &data); err != nil {
+		return nil, err
+	}
+	past := data.Radar.Past
+	if len(past) == 0 {
+		return nil, nil
+	}
+	host := data.Host
+	if host == "" {
+		host = "https://tilecache.rainviewer.com"
+	}
+	last := past[len(past)-1]
+	return &Radar{Host: host, Path: last.Path, Time: last.Time}, nil
+}
+
+// WeatherPoller – időjárás, METAR, radar; hiba esetén az előző érték megmarad.
+type WeatherPoller struct {
+	cfg    *Config
+	client *http.Client
+	mu     sync.RWMutex
+	snap   WeatherSnapshot
+}
+
+func NewWeatherPoller(cfg *Config, client *http.Client) *WeatherPoller {
+	return &WeatherPoller{cfg: cfg, client: client, snap: WeatherSnapshot{Errors: map[string]string{}}}
+}
+
+func (w *WeatherPoller) Snapshot() WeatherSnapshot {
+	w.mu.RLock()
+	s := w.snap
+	w.mu.RUnlock()
+	s.ServerTime = nowSeconds()
+	return s
+}
+
+// pollOnce – egy lekérési kör; false, ha közben megváltoztak a beállítások (az eredményt eldobja).
+func (w *WeatherPoller) pollOnce() bool {
+	v, rev := w.cfg.Live.Get(), w.cfg.Live.Rev()
+	errs := map[string]string{}
+	current, err := fetchCurrentWeather(w.client, v)
+	if err != nil {
+		log.Printf("időjárás lekérése sikertelen: %v", err)
+		errs["current"] = shortError(err)
+	}
+	metar, metarErr := fetchMetar(w.client, v.MetarStation)
+	if metarErr != nil {
+		log.Printf("METAR lekérése sikertelen: %v", metarErr)
+		errs["metar"] = shortError(metarErr)
+	}
+	var radar *Radar
+	var radarErr error
+	if v.RadarEnabled {
+		if radar, radarErr = fetchRadar(w.client); radarErr != nil {
+			log.Printf("radar lekérése sikertelen: %v", radarErr)
+			errs["radar"] = shortError(radarErr)
+		}
+	}
+
+	if w.cfg.Live.Rev() != rev {
+		return false
+	}
+	updated := nowSeconds()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err == nil {
+		w.snap.Current = current
+	}
+	if metarErr == nil {
+		w.snap.Metar = metar
+	}
+	if radarErr == nil {
+		w.snap.Radar = radar
+	}
+	w.snap.Errors = errs
+	w.snap.Updated = &updated
+	return true
+}
+
+func (w *WeatherPoller) Run(ctx context.Context) {
+	changed := w.cfg.Live.Subscribe()
+	for {
+		if !w.pollOnce() {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-changed:
+			// Új helyszín vagy állomás: a régi adat ne maradjon kint, amíg az új meg nem jön.
+			w.mu.Lock()
+			w.snap = WeatherSnapshot{Errors: map[string]string{}}
+			w.mu.Unlock()
+		case <-time.After(w.cfg.WeatherPoll):
+		}
+	}
+}

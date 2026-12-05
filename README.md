@@ -1,0 +1,163 @@
+# Légtér (airspace)
+
+Repülőkövető kijelző böngészőben: térkép a környéken repülő gépekkel (élő ADS-B adatok), nyomvonallal, magasság szerinti színezéssel, időjárással, METAR-ral és esőradarral. Egy kártya váltakozva mutatja a gépek adatait (fotó, típus, honnan–hová), koppintásra egy gépen marad. Minden metrikus mértékegységben jelenik meg.
+
+A backend **egyetlen Go bináris** (csak standard könyvtár, kb. 9 MB, futás közben kb. 15 MB RAM). Bármilyen gépen futtatható (Mac, Linux, Raspberry Pi, régi tablet), a felület bármilyen böngészőből megnyitható: laptopról, telefonról vagy kioszk módban futó kijelzőről. Az elrendezés igazodik a képernyő méretéhez és tájolásához.
+
+```
+airspace (egy Go folyamat)
+ ├─ goroutine: ADS-B lekérés 5 mp-enként ──► adsb.fi / adsb.lol / saját readsb
+ ├─ goroutine: időjárás 10 percenként ─────► Open-Meteo, METAR, RainViewer
+ └─ HTTP (FT_LISTEN)
+      ├─ /                     felület (beágyazott HTML/JS/CSS + Leaflet)
+      ├─ /api/aircraft.json    gépek + nyomvonal (memóriából)
+      ├─ /api/weather.json     időjárás (memóriából)
+      ├─ /api/details/<hex>    típus, útvonal ──► adsbdb.com   (lemez-cache)
+      ├─ /api/photo/<hex>.jpg  fotó-proxy ──────► airport-data.com (lemez-cache)
+      ├─ /api/settings         ⚙ beállítások (GET / POST / DELETE; mentés: FT_SETTINGS_FILE)
+      ├─ /api/brightness       fényerő (csak ha FT_BRIGHTNESS_ENABLED=1)
+      └─ /tiles/<térkép>/z/x/y.png  térkép-proxy ► Esri / OSM / OpenTopoMap (lemez-cache, térképenként)
+```
+
+## Gyors indítás
+
+Go 1.22 vagy újabb kell hozzá (`brew install go`).
+
+```bash
+./scripts/fetch-vendor.sh      # Leaflet letöltése (a repóban már benne van; frissítéshez)
+go vet ./... && go test ./...  # tesztek (hálózat nélkül, mock szerverekkel)
+cp .env.example .env           # a középpontot itt vagy indulás után a ⚙ menüben adhatod meg
+./scripts/dev.sh               # = go run . serve
+```
+
+Nyisd meg: <http://127.0.0.1:8000/>.
+
+A frontend fájljai fordításkor kerülnek a binárisba, ezért ha az `app.js`-t vagy a CSS-t módosítod, a szervert újra kell indítani.
+
+### Fordítás más eszközre
+
+```bash
+./scripts/build.sh                                      # a saját gépre → dist/airspace
+GOOS=linux GOARCH=arm64 ./scripts/build.sh              # pl. Raspberry Pi 4/5
+GOOS=linux GOARCH=amd64 GOAMD64=v1 ./scripts/build.sh   # régi x86 tablet (Atom, nincs AVX)
+```
+
+Futtatás:
+
+```bash
+airspace -config /útvonal/airspace.env serve   # vagy: FT_CONFIG_FILE=… airspace serve
+airspace seed-tiles -max-zoom 11               # a környék térképének előtöltése (offline működéshez)
+airspace seed-tiles -layer satellite           # egy másik térkép előtöltése (a felirat-rétegével együtt)
+airspace version
+```
+
+Ha nincs `-config` kapcsoló és `FT_CONFIG_FILE` sem, a munkakönyvtár `.env` fájlját olvassa (ha van). A környezeti változók mindig felülírják a fájl értékeit.
+
+## Beállítások
+
+**A figyelt terület közepének nincs alapértéke.** Megadható a `.env`-ben (`FT_CENTER_LAT`, `FT_CENTER_LON`), vagy ha ott üres, a felület induláskor a ⚙ Beállítások ablakával kéri be. Addig a szerver nem kér le adatot.
+
+### ⚙ Beállítások menü
+
+A térkép bal felső sarkában lévő ⚙ gombbal a felületről is állítható:
+
+- a figyelt terület **középpontja** (beírva, egyben bemásolva, például `47.4979, 19.0402`, a térkép aktuális közepéből, vagy a böngésző helymeghatározásából; ez utóbbi csak `localhost`-on vagy HTTPS-en működik),
+- a **sugár**, a **METAR állomás**,
+- a kiemelt gép **váltási ideje**,
+- az **esőradar** be- és kikapcsolása.
+
+A mentett értékek a szerveren tárolódnak (`FT_SETTINGS_FILE`, alapból `data/settings.json`), és felülírják a `.env` értékeit; újraindítás után is megmaradnak. Mentés után minden megnyitott felület (például a tablet is) magától újratöltődik az új beállításokkal. A **Visszaállítás (.env)** gomb törli a mentett fájlt.
+
+Nyilvános helyen lévő kijelzőn az `FT_SETTINGS_EDITABLE=0` elrejti a menüt, és a szerver is elutasítja a módosítást.
+
+| Változó | Alapérték | Leírás |
+|---|---|---|
+| `FT_CENTER_LAT`, `FT_CENTER_LON` | nincs | A figyelt terület közepe (tizedesfok, ponttal). Üresen a ⚙ menüben kell megadni |
+| `FT_LISTEN` | `127.0.0.1:8000` | Hol figyeljen. `0.0.0.0:8000` = a helyi hálózat más eszközeiről is elérhető |
+| `FT_RADIUS_KM` | 75 | Sugár km-ben (max. kb. 460) |
+| `FT_MAP_ZOOM` | automatikus | Alap nagyítás (0,5-ös lépés is lehet). Üresen vagy 0-val a figyelt kör kitölti a térképet, bármekkora a képernyő |
+| `FT_METAR_STATION` | üres (ki) | ICAO kód, pl. `LHBP`, `LOWW` |
+| `FT_IDLE_RECENTER_SECONDS` | 90 | Ennyi mp tétlenség után visszaáll az alapnézetre (0 = soha) |
+| `FT_ADSB_URL` | adsb.fi | `{lat}`, `{lon}`, `{dist}` helyettesítőkkel; saját readsb/tar1090 `aircraft.json` is lehet |
+| `FT_AIRCRAFT_POLL_SECONDS` | 5 | Repülőadat lekérési gyakorisága |
+| `FT_TRAIL_POINTS` | 48 | Nyomvonal hossza (pontok) |
+| `FT_LIST_SIZE` | 8 | Hány gép legyen a listában |
+| `FT_ROTATE_SECONDS` | 15 | Ennyi mp-enként vált a kiemelt gép (3–600) |
+| `FT_HOLD_SECONDS` | 45 | Koppintás után ennyi mp-ig marad a kiválasztott gépen |
+| `FT_ROTATE_SKIP_GROUND` | 1 | A földön álló gépeket kihagyja a váltásból |
+| `FT_LOOKUP_ENABLED` | 1 | Típus, fotó, útvonal lekérése (adsbdb.com) |
+| `FT_RADAR_ENABLED` | 1 | RainViewer radar; 0 = nem kéri le, és nincs Radar gomb |
+| `FT_WEATHER_POLL_SECONDS` | 600 | Időjárás frissítése |
+| `FT_MAP_LAYERS` | mind | A felületen kínált térképek, vesszővel, ebben a sorrendben (lásd lent) |
+| `FT_MAP_DEFAULT` | a lista első eleme (`dark`) | Az alapértelmezett térkép |
+| `FT_TILE_URL` | üres | Saját térképforrás (`{z}`, `{x}`, `{y}`); `custom` néven a lista elejére kerül, és ez lesz az alapértelmezett |
+| `FT_TILE_NAME`, `FT_TILE_ATTRIBUTION` | | A saját térkép neve és forrásmegjelölése |
+| `FT_TILE_FILTER` | üres | `darken` = a saját (világos) térképet a felület sötétítve mutatja |
+| `FT_TILE_NO_SEED` | 0 | 1 = a saját térképet a `seed-tiles` nem töltheti elő |
+| `FT_TILE_MAX_ZOOM` | 13 | Max. nagyítás |
+| `FT_TILE_CACHE_DIR` | `data/tiles` | Térkép-cache |
+| `FT_CACHE_DIR` | `data/cache` | Gép-, útvonal- és fotó-cache |
+| `FT_SETTINGS_FILE` | `data/settings.json` | A ⚙ menüben mentett beállítások helye |
+| `FT_SETTINGS_EDITABLE` | 1 | 0 = a ⚙ menü rejtve, a beállítás a felületről nem módosítható |
+| `FT_BRIGHTNESS_ENABLED` | 0 | Fényerő-állítás a felületről (☀ gomb). Csak Linuxon van értelme, ha a szerver ugyanazon a gépen fut, amelyiknek a kijelzőjét vezérli (`/sys/class/backlight`, írási joggal) |
+| `FT_BACKLIGHT_DIR` | `/sys/class/backlight` | A háttérvilágítás vezérlőjének helye |
+| `FT_MIN_BRIGHTNESS` | 5 | Ennél sötétebbre nem engedi a felület |
+| `FT_ADSBDB_URL`, `FT_OPENMETEO_URL`, `FT_METAR_URL`, `FT_RAINVIEWER_URL` | a nyilvános címek | Haladó: saját példány vagy teszt mock |
+
+## Térképek
+
+A bal felső **Térkép** gombbal lehet váltani. A választást a böngésző megjegyzi, így eszközönként más térkép is lehet; új eszközön az `FT_MAP_DEFAULT` az alapértelmezett.
+
+| Azonosító | Név | Forrás | Feliratok | Előtölthető |
+|---|---|---|---|---|
+| `dark` | Sötét | Esri World Dark Gray | Esri Dark Gray Reference | igen |
+| `dark-plain` | Sötét, feliratok nélkül | Esri World Dark Gray | – | igen |
+| `satellite` | Műhold | Esri World Imagery | Esri Boundaries and Places | igen |
+| `osm-dark` | OpenStreetMap, sötétítve | OSM + CSS szűrő | (a térképen) | **nem** |
+| `topo` | Domborzat | OpenTopoMap | (a térképen) | **nem** |
+| `esri-topo` | Esri topo | Esri World Topo Map | (a térképen) | igen |
+| `osm` | OpenStreetMap | OSM | (a térképen) | **nem** |
+| `light` | Világos | Esri World Light Gray | Esri Light Gray Reference | igen |
+
+A felirat-réteg külön átlátszó csempe a térkép és a repülők között, így a településnevek a radar fölött is olvashatók.
+
+> Az OpenStreetMap és az OpenTopoMap önkéntesen üzemeltetett szerverek: normál böngészést engednek, de a tömeges előtöltést tiltják, ezért ezeknél a `seed-tiles` hibát ad.
+
+## Adatforrások
+
+| Forrás | Mire | Kulcs | Megjegyzés |
+|---|---|---|---|
+| adsb.fi opendata | repülők | nem kell | max. 250 NM |
+| adsb.lol | repülők (tartalék) | nem kell | ugyanilyen formátum |
+| Open-Meteo | időjárás | nem kell | |
+| aviationweather.gov | METAR | nem kell | |
+| RainViewer | esőradar | nem kell | free tier: max. zoom 7, attribúció kötelező |
+| Esri (ArcGIS Online) | térképek, feliratok | nem kell | attribúcióval; a CARTO basemaps 2026 óta API-kulcsot kér |
+| OpenStreetMap, OpenTopoMap | térképek | nem kell | attribúcióval; tömeges letöltés tilos |
+| adsbdb.com | típus, lajstrom, útvonal, fotó-URL | nem kell | |
+| airport-data.com | fotó | nem kell | a felületen „Fotó: airport-data.com” felirat jelenik meg |
+
+> Az útvonal (honnan–hová) **nem a géptől jön**: egy közösségi adatbázis rendeli hozzá a hívójelhez. Menetrendszerű járatoknál általában jó, de lehet elavult vagy hiányzó.
+
+## Fájlok
+
+```
+main.go          belépési pont: serve | seed-tiles | version, -config kapcsoló
+config.go        beállítások (környezeti változók + env fájl)
+settings.go      a felületről módosítható beállítások (középpont, sugár, METAR, váltás, radar) és mentésük
+geo.go           távolság, csempe-koordináták
+httpclient.go    HTTP kliens User-Agenttel, rövid hibaüzenetek
+store.go         atomikus fájlírás
+adsb.go          ADS-B lekérés, normalizálás, nyomvonal
+weather.go       Open-Meteo, METAR, RainViewer
+lookup.go        adsbdb: típus, útvonal, fotó + cache
+layers.go        beépített térképek, FT_MAP_LAYERS / FT_TILE_URL feldolgozása
+tiles.go         térképcsempe-proxy rétegenként + seed
+brightness.go    háttérvilágítás (opcionális)
+app.go           HTTP útvonalak, sablon, beágyazott fájlok
+airspace_test.go tesztek
+web/             felület (index.html, app.css, app.js, Leaflet)
+scripts/         build.sh, dev.sh, fetch-vendor.sh
+```
+
+A frontend (`web/static/app.js`) a backend JSON-formátumára épül: ha egy API-mezőt átnevezel, mindkét oldalon módosítani kell.
