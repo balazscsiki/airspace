@@ -339,8 +339,9 @@ body.panel-closed #panel, body.layout-compact #panel { display: none; }
 }
 .settings input:focus { outline: none; border-color: var(--accent); }
 
-/* Térképválasztó: saját lenyíló lista, az ablakon belül nyílik (a tartalmat lejjebb tolja) */
-.field { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+/* Választók: saját lenyíló lista az ablakon belül, a tartalom fölött lebegve (nem tolja szét a beállításokat).
+   A helyét és magasságát az app.js számolja: a gomb alatt, vagy ha ott nem fér el, fölötte. */
+.field { position: relative; display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
 .field-label { font-size: 12px; color: var(--muted); }
 .picker {
   display: flex;
@@ -372,9 +373,14 @@ body.panel-closed #panel, body.layout-compact #panel { display: none; }
 }
 .picker[aria-expanded="true"] .chev { transform: rotate(-135deg); margin-top: 4px; }
 .picker-list {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 10;
   display: flex;
   flex-direction: column;
   max-height: 264px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   overflow-y: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--line);

@@ -515,26 +515,53 @@
 
     function isOpen() { return !list.classList.contains("hidden"); }
     function close() { toggle(false); }
+
+    // A lista a gomb alá kerül; ha az ablak látható részén ott nem fér el, és fölötte több a hely, fölé.
+    function place() {
+      const sheet = btn.closest(".sheet");
+      const view = sheet ? sheet.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+      const b = btn.getBoundingClientRect();
+      const gap = 4;
+      const below = view.bottom - b.bottom - gap - 8;
+      const above = b.top - view.top - gap - 8;
+      list.style.maxHeight = "";
+      const want = Math.min(list.scrollHeight, 264);
+      const up = below < want && above > below;
+      const h = Math.max(120, Math.min(want, up ? above : below));
+      list.style.maxHeight = h + "px";
+      const top = btn.offsetTop + (up ? -Math.min(h, list.offsetHeight) - gap : btn.offsetHeight + gap);
+      list.style.top = top + "px";
+    }
+
     function toggle(open) {
       const show = (open == null ? !isOpen() : open) && !btn.disabled;
+      if (show) openPickers.forEach((p) => { if (p !== api) p.close(); }); // egyszerre egy lista
       list.classList.toggle("hidden", !show);
       btn.setAttribute("aria-expanded", String(show));
       if (show) {
+        place();
         const active = list.querySelector("button.active");
         if (active) active.scrollIntoView({ block: "nearest" });
       }
     }
     btn.addEventListener("click", () => toggle());
+    // Máshová koppintva bezárul.
+    document.addEventListener("pointerdown", (e) => {
+      if (isOpen() && !btn.contains(e.target) && !list.contains(e.target)) close();
+    });
 
-    return {
-      fill(opts) { options = opts; render(); set(value); },
+    const api = {
+      fill(opts) { options = opts; render(); set(value); if (isOpen()) place(); },
       set,
       get value() { return value; },
       isOpen,
       close,
       setDisabled(d) { btn.disabled = d; if (d) close(); },
     };
+    openPickers.push(api);
+    return api;
   }
+  const openPickers = [];
 
   // ---------- térképválasztó (eszközönként)
   const layerPicker = makePicker("s-layer");
