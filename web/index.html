@@ -101,6 +101,14 @@
       <div id="s-server">
       <fieldset>
         <legend data-i18n="s_area"></legend>
+        <div id="s-place-row" class="field hidden">
+          <span class="field-label" id="s-place-label" data-i18n="s_place"></span>
+          <div class="btn-row search-row">
+            <input id="s-place" type="search" enterkeyhint="search" autocomplete="off" spellcheck="false" aria-labelledby="s-place-label" data-i18n-placeholder="ph_place">
+            <button type="button" id="s-place-go" data-i18n="s_search"></button>
+          </div>
+          <div id="s-place-list" class="picker-list place-list hidden" role="listbox" aria-labelledby="s-place-label"></div>
+        </div>
         <div class="row2">
           <label><span data-i18n="s_lat"></span><input id="s-lat" inputmode="decimal" data-i18n-placeholder="ph_lat"></label>
           <label><span data-i18n="s_lon"></span><input id="s-lon" inputmode="decimal" data-i18n-placeholder="ph_lon"></label>

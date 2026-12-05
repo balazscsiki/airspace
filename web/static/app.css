@@ -265,6 +265,28 @@ body.panel-closed #panel, body.layout-compact #panel { display: none; }
 @media (prefers-reduced-motion: reduce) { .panel-toggle svg { transition: none; } }
 
 /* Távolságkörök felirata: a kör tetején, középre igazítva */
+/* Esőradar jelmagyarázata (bal alul): a RainViewer Universal Blue színei 5–65 dBZ között */
+.radar-legend {
+  width: 190px;
+  padding: 6px 8px 5px;
+  border-radius: 8px;
+  background: rgba(11, 15, 20, 0.72);
+  color: #c9d4de;
+  font-size: 10px;
+  line-height: 1.2;
+  pointer-events: auto;
+}
+.rl-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(to right,
+    #928871 0%, #cec087 8%, #88ddee 17%, #00a3e0 25%, #005588 42%,
+    #ffee00 50%, #ffaa00 58%, #ff4400 67%, #c10000 75%, #ffaaff 83%, #ffffff 100%);
+}
+.rl-labels { display: flex; justify-content: space-between; margin-top: 3px; }
+.rl-snow { display: flex; align-items: center; gap: 5px; margin-top: 4px; color: #9fb0c0; }
+.rl-snow i { display: inline-block; width: 22px; height: 8px; border-radius: 4px; background: linear-gradient(to right, #bfffff, #3f7fff); }
+body.layout-compact .radar-legend { width: 160px; }
 .ring-label { width: 0; height: 0; }
 .ring-label span {
   position: absolute;
@@ -280,8 +302,8 @@ body.panel-closed #panel, body.layout-compact #panel { display: none; }
   font-variant-numeric: tabular-nums;
 }
 
-/* Esőradar: élénkebb színek, hogy a sötét térképen is jól látsszon (csempénként, mint a darken) */
-.radar-tiles img.leaflet-tile { filter: saturate(1.6) brightness(1.15) contrast(1.1); }
+/* Esőradar: szűrő nélkül, áttetszően (az app.js-ben 0,4), hogy a térkép és a gépek látsszanak alatta.
+   (A RainViewer ingyenes csempéi csak egy színsémával érhetők el, ezért csak az átlátszóságon lehet állítani.) */
 
 /* Kompakt nézet: buborék a kiemelt gép mellett (a helyét a JS frissíti képkockánként) */
 .bubble {
@@ -415,10 +437,9 @@ body.panel-closed #panel, body.layout-compact #panel { display: none; }
 .settings label.check.lite > span, .settings label.check.wide > span { display: flex; flex-direction: column; gap: 2px; }
 .settings label.check.lite small, .settings label.check.wide small { font-size: 11px; color: var(--muted); }
 
-/* Lite mód: semmi animáció és átmenet, nincs folyamatosan frissülő csík, a radar szűrő nélkül */
+/* Lite mód: semmi animáció és átmenet, nincs folyamatosan frissülő csík */
 body.lite *, body.lite *::before, body.lite *::after { animation: none !important; transition: none !important; }
 body.lite .progress, body.lite .b-progress { display: none; }
-body.lite .radar-tiles img.leaflet-tile { filter: none; }
 /* Elrendezés-választó: két nagy, koppintható kártya */
 .seg { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-top: 6px; }
 .seg label { position: relative; }
@@ -442,6 +463,11 @@ body.lite .radar-tiles img.leaflet-tile { filter: none; }
 .hint { font-size: 11px; margin: 6px 0 0; }
 .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .btn-row.end { justify-content: flex-end; margin-top: 4px; }
+/* Helykeresés: mező + gomb egy sorban, a találatok lebegő listában (két sor: név, a cím többi része) */
+.search-row { flex-wrap: nowrap; margin-top: 0; }
+.search-row input { flex: 1; min-width: 0; }
+.place-list button { flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; }
+.place-list .p-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .btn-row button {
   min-height: 44px;
   padding: 0 14px;

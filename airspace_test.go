@@ -761,3 +761,47 @@ func TestMetar(t *testing.T) {
 		t.Errorf("hibás koordináta: %d", code)
 	}
 }
+
+func TestGeocode(t *testing.T) {
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.URL.RawQuery)
+		w.Write([]byte(`[{"lat":"47.4979094","lon":"19.0403594","name":"Budapest","display_name":"Budapest, Közép-Magyarország, Magyarország"},
+			{"lat":"x","lon":"1","name":"rossz"},
+			{"lat":"47.50","lon":"19.05","name":"","display_name":"Deák Ferenc tér 1, Budapest, Magyarország"}]`))
+	}))
+	defer srv.Close()
+	geocodeURL = srv.URL + "/search"
+	cfg := testConfig(t)
+	app, err := NewApp(cfg, NewAircraftPoller(cfg, srv.Client()), NewWeatherPoller(cfg, srv.Client()), NewLookup(cfg, srv.Client()),
+		NewTiles(cfg, srv.Client()), NewSatellite(cfg, srv.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.geocoder = NewGeocoder(srv.Client())
+	h := app.Routes()
+
+	get := func(q string) (int, []Place) {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/geocode?"+q, nil))
+		var body struct {
+			Places []Place `json:"places"`
+		}
+		json.Unmarshal(rec.Body.Bytes(), &body)
+		return rec.Code, body.Places
+	}
+	code, places := get("q=Budapest&lang=de")
+	if code != 200 || len(places) != 2 || places[0].Name != "Budapest" || places[0].Detail != "Közép-Magyarország, Magyarország" ||
+		places[0].Lat != 47.4979094 || places[1].Name != "Deák Ferenc tér 1" {
+		t.Fatalf("geocode: %d %+v", code, places)
+	}
+	if len(calls) != 1 || !strings.Contains(calls[0], "accept-language=de") {
+		t.Fatalf("kérés: %v", calls)
+	}
+	if get("q=++budapest&lang=de"); len(calls) != 1 {
+		t.Error("ugyanarra a keresésre a cache-ből kell válaszolni")
+	}
+	if code, _ := get("q=x"); code != http.StatusBadRequest {
+		t.Errorf("túl rövid keresés: %d", code)
+	}
+}

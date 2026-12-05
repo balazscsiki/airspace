@@ -16,6 +16,7 @@ airspace (egy Go folyamat)
       ├─ /api/aircraft.json    gépek + nyomvonal (memóriából)
       ├─ /api/weather.json     időjárás, METAR, radar- és műholdkép-időpont (memóriából)
       ├─ /api/metar-stations   közeli jelentő METAR állomások (a beállításokhoz)
+      ├─ /api/geocode          helykeresés: város vagy cím → koordináta ──► OpenStreetMap Nominatim
       ├─ /api/details/<hex>    típus, útvonal ──► adsbdb.com   (lemez-cache)
       ├─ /api/photo/<hex>.jpg  fotó-proxy ──────► airport-data.com (lemez-cache)
       ├─ /api/settings         ⚙ beállítások (GET / POST / DELETE; mentés: FT_SETTINGS_FILE)
@@ -83,7 +84,7 @@ A térkép bal felső sarkában lévő ⚙ gombbal a felületről is állíthat�
 
   Mindenre vonatkozik: gépadatok, lista, buborék, távolságkörök, időjárás, METAR, és a beállításokban a sugár is a választott egységben adható meg.
 - a **Lite mód** gyenge eszközre (például régi tabletre). Bekapcsolva:
-  - a térkép rögzítetten a legkönnyebb („Sötét, feliratok nélkül”: egyetlen réteg, szűrő és felirat-réteg nélkül), a radar színszűrő nélkül jelenik meg;
+  - a térkép rögzítetten a legkönnyebb („Sötét, feliratok nélkül”: egyetlen réteg, szűrő és felirat-réteg nélkül);
   - nincs animáció: a gépváltás, a buborék, a panel be- és kicsúszása és a helikopterrotor is áll, a folyamatosan fogyó csík rejtve;
   - a gépek nem 15-ször rajzolódnak újra másodpercenként, hanem csak annyiszor, hogy a leggyorsabb látható gép kb. 1 képpontot lépjen (szokásos nagyításon 1–2-szer), térképmozgatáskor és új adatnál azonnal;
   - ritkább frissítés: a gépek 10, az időjárás 5 percenként, az óra és az állapotsor 5 másodpercenként frissül.
@@ -92,11 +93,11 @@ A térkép bal felső sarkában lévő ⚙ gombbal a felületről is állíthat�
 
 **Figyelt terület, időjárás és váltás** (a szerveren tárolódik, minden megnyitott felületre érvényes):
 
-- a figyelt terület **középpontja** (beírva, egyben bemásolva, például `47.4979, 19.0402`, a térkép aktuális közepéből, vagy a böngésző helymeghatározásából; ez utóbbi csak `localhost`-on vagy HTTPS-en működik),
+- a figyelt terület **középpontja** (város vagy cím alapján keresve – egy találatnál rögtön kitölti, többnél listából választható –, beírva, egyben bemásolva, például `47.4979, 19.0402`, a térkép aktuális közepéből, vagy a böngésző helymeghatározásából; ez utóbbi csak `localhost`-on vagy HTTPS-en működik),
 - a **sugár**,
 - a **METAR állomás** (lásd lent),
 - a kiemelt gép **váltási ideje**,
-- az **esőradar** be- és kikapcsolása. A radarcsíkok csak ott látszanak, ahol éppen esik.
+- az **esőradar** be- és kikapcsolása. A radarcsíkok csak ott látszanak, ahol éppen esik. A bal alsó sarokban jelmagyarázat mutatja a színeket (gyenge, mérsékelt, erős, extrém; a hó világoskék). A RainViewer ingyenes csempéi csak egy színsémával érhetők el, ezért a radar áttetszően jelenik meg, hogy a térkép olvasható maradjon.
 - a **felhőréteg** be- és kikapcsolása (lásd lent, „Műholdképek”).
 
 A mentett értékek a szerveren tárolódnak (`FT_SETTINGS_FILE`, alapból `data/settings.json`), és felülírják a `.env` értékeit; újraindítás után is megmaradnak. Mentés után minden megnyitott felület (például a tablet is) magától újratöltődik az új beállításokkal. A **Visszaállítás (.env)** gomb törli a mentett fájlt.
@@ -131,6 +132,7 @@ Az ikon a gép fajtáját mutatja: utasszállító, nagy (széles törzsű) gép
 | `FT_LOOKUP_ENABLED` | 1 | Típus, fotó, útvonal lekérése (adsbdb.com) |
 | `FT_RADAR_ENABLED` | 1 | RainViewer radar alapértéke (a ⚙ menüben átállítható); 0 = nem kéri le |
 | `FT_CLOUDS_ENABLED` | 0 | Felhőréteg alapértéke (a ⚙ menüben átállítható) |
+| `FT_GEOCODE_ENABLED` | 1 | Helykeresés a beállításokban (OpenStreetMap Nominatim); 0 = kikapcsolva |
 | `FT_SATELLITE_ENABLED` | 1 | EUMETSAT műholdképek; 0 = nincs felhőréteg és élő műholdkép térkép, a szerver nem is kéri le |
 | `FT_WEATHER_POLL_SECONDS` | 600 | Időjárás frissítése |
 | `FT_MAP_LAYERS` | mind | A felületen kínált térképek, vesszővel, ebben a sorrendben (lásd lent) |
@@ -147,7 +149,7 @@ Az ikon a gép fajtáját mutatja: utasszállító, nagy (széles törzsű) gép
 | `FT_BRIGHTNESS_ENABLED` | 0 | Fényerő-állítás a felületről (☀ gomb). Csak Linuxon van értelme, ha a szerver ugyanazon a gépen fut, amelyiknek a kijelzőjét vezérli (`/sys/class/backlight`, írási joggal) |
 | `FT_BACKLIGHT_DIR` | `/sys/class/backlight` | A háttérvilágítás vezérlőjének helye |
 | `FT_MIN_BRIGHTNESS` | 5 | Ennél sötétebbre nem engedi a felület |
-| `FT_ADSBDB_URL`, `FT_OPENMETEO_URL`, `FT_METAR_URL`, `FT_RAINVIEWER_URL` | a nyilvános címek | Haladó: saját példány vagy teszt mock |
+| `FT_ADSBDB_URL`, `FT_OPENMETEO_URL`, `FT_METAR_URL`, `FT_RAINVIEWER_URL`, `FT_GEOCODE_URL` | a nyilvános címek | Haladó: saját példány vagy teszt mock |
 
 ## Műholdképek (EUMETSAT)
 
@@ -157,6 +159,14 @@ Az új európai meteorológiai műhold (MTG) képei az EUMETSAT nyilvános szolg
 - **Élő műholdkép** térkép: valódi színes kép (GeoColour), amin nappal minden felhő látszik, a köd is. Erősen belenagyítva elmosódik.
 
 Lite módban egyik sem jelenik meg.
+
+**Lefedettség:** az MTG műhold a 0. hosszúsági fok fölött áll, így a képei Európát, Afrikát, a Közel-Keletet és az Atlanti-óceánt fedik le. Keletebbre (pl. Délkelet-Ázsiában) és Amerikában mindkét réteg üres.
+
+**Miért mutathat esőt a radar ott, ahol a felhőréteg üres:**
+
+- A felhőréteg az infravörös képből készül, ami csak a hideg (magas vagy vastag) felhőtetőket mutatja. Sok eső alacsony, viszonylag meleg rétegfelhőből (stratus, nimbostratus) hullik, ami az infravörösön majdnem olyan, mint a talaj.
+- A műholdkép kb. 30, a radar kb. 10 perc késésben van.
+- A radar a nagyon gyenge visszaverődést is mutatja (a színsáv bézs eleje), ami gyakran szitálás, vagy földet sem érő, elpárolgó csapadék.
 
 ## Térképek
 
@@ -185,6 +195,7 @@ A felirat-réteg külön átlátszó csempe a térkép és a repülők között,
 | adsb.fi opendata | repülők | nem kell | max. 250 NM |
 | adsb.lol | repülők (tartalék) | nem kell | ugyanilyen formátum |
 | Open-Meteo | időjárás | nem kell | |
+| OpenStreetMap Nominatim | helykeresés a beállításokban | nem kell | max. 1 kérés/mp, gépelés közbeni keresés nélkül: a felület Enterre vagy gombra keres, a szerver ütemez és gyorsítótáraz |
 | aviationweather.gov | METAR | nem kell | |
 | RainViewer | esőradar | nem kell | free tier: max. zoom 7, attribúció kötelező |
 | EUMETSAT EUMETView | felhőréteg, élő műholdkép | nem kell | díj és hozzáférési korlátozás nélkül, „© EUMETSAT” forrásmegjelöléssel |
@@ -206,6 +217,7 @@ A felirat-réteg külön átlátszó csempe a térkép és a repülők között,
 main.go          belépési pont: serve | seed-tiles | version, -config kapcsoló
 config.go        beállítások (környezeti változók + env fájl)
 settings.go      a felületről módosítható beállítások (középpont, sugár, METAR, váltás, radar, felhők) és mentésük
+geocode.go       helykeresés (Nominatim): ütemezés, cache
 metar.go         METAR: lekérés, kibontás, legközelebbi állomás (AUTO), közeli állomások listája
 geo.go           távolság, csempe-koordináták
 httpclient.go    HTTP kliens User-Agenttel, hibakódok

@@ -331,6 +331,8 @@
   const cloudsOn = !!cfg.clouds_enabled && !lite;
   let cloudsLayer = null;
 
+  const RADAR_OPACITY = 0.4; // átlátszik alatta a térkép; az erős esőt a sötétebb színe így is kiemeli
+
   function updateRadar(radar) {
     if (!radar || !radar.host || !radar.path || radar.path === radarPath) return;
     radarPath = radar.path;
@@ -339,15 +341,35 @@
       radarLayer.setUrl(url);
     } else {
       radarLayer = L.tileLayer(url, {
-        opacity: 0.8,
+        opacity: RADAR_OPACITY,
         maxNativeZoom: 7,
         maxZoom: cfg.tile_max_zoom,
         zIndex: 5,
-        className: "radar-tiles", // sötét térképen élénkítve (app.css)
+        className: "radar-tiles",
         attribution: 'Weather data by <a href="https://www.rainviewer.com/">RainViewer</a>',
       }).addTo(map);
+      new RadarLegend().addTo(map);
     }
   }
+
+  // Jelmagyarázat a bal alsó sarokban. A színek a RainViewer „Universal Blue” sémájából (dBZ szerint, a hivatalos
+  // színtáblázat alapján; az ingyenes csempék csak ezzel a sémával érhetők el), a sáv a rétegénél kicsit erősebb
+  // átlátszósággal (a térképen látott színekhez közel, de olvashatóan). Kb. 10 dBZ: szitálás, 30: mérsékelt eső (~3 mm/h),
+  // 40: erős (~12 mm/h), 50+: felhőszakadás, jégeső. A havazás külön, világoskék színnel jelenik meg.
+  const RadarLegend = L.Control.extend({
+    options: { position: "bottomleft" },
+    onAdd: function () {
+      const box = L.DomUtil.create("div", "radar-legend");
+      L.DomEvent.disableClickPropagation(box);
+      box.innerHTML =
+        `<div class="rl-bar" style="opacity:${RADAR_OPACITY * 1.5}"></div>` +
+        `<div class="rl-labels"><span>${t("rl_light")}</span><span>${t("rl_moderate")}</span>` +
+        `<span>${t("rl_heavy")}</span><span>${t("rl_extreme")}</span></div>` +
+        `<div class="rl-snow"><i style="opacity:${RADAR_OPACITY * 1.5}"></i>${t("rl_snow")}</div>`;
+      box.title = t("rl_title");
+      return box;
+    },
+  });
 
   // ---------- vezérlők: beállítások, panel be/ki, fényerő; a ⌂ csak elmozdított térképnél
   let homeBtn = null;
@@ -661,6 +683,70 @@
 
   ["lat", "lon"].forEach((k) => sField(k).addEventListener("change", loadMetarStations));
 
+  // ---------- helykeresés: város vagy cím → koordináta (a szerveren át, OpenStreetMap Nominatim).
+  // Csak gombnyomásra / Enterre keres (a Nominatim nem enged gépelés közbeni keresést).
+  const placeInput = sField("place");
+  const placeList = sField("place-list");
+  let placeSeq = 0;
+
+  function placeOpen() { return !placeList.classList.contains("hidden"); }
+  function closePlaces() { placeList.classList.add("hidden"); }
+
+  function showPlaces(items) {
+    placeList.replaceChildren();
+    for (const it of items) {
+      const b = el("button");
+      b.type = "button";
+      b.setAttribute("role", "option");
+      b.disabled = !it.place;
+      b.append(el("span", "p-label", it.label));
+      if (it.sub) b.append(el("span", "p-sub", it.sub));
+      if (it.place) b.addEventListener("click", () => pickPlace(it.place));
+      placeList.appendChild(b);
+    }
+    // A lista a keresősor alatt lebeg (mint a választóké), a tartalmat nem tolja szét.
+    const row = placeInput.parentElement;
+    placeList.style.maxHeight = "264px";
+    placeList.style.top = row.offsetTop + row.offsetHeight + 4 + "px";
+    placeList.classList.remove("hidden");
+  }
+
+  function pickPlace(p) {
+    sField("lat").value = fmtCoord(p.lat);
+    sField("lon").value = fmtCoord(p.lon);
+    placeInput.value = p.name;
+    closePlaces();
+    settingsMessage("");
+    loadMetarStations();
+  }
+
+  async function searchPlace() {
+    const q = placeInput.value.trim();
+    if (q.length < 2) return;
+    const seq = ++placeSeq;
+    showPlaces([{ label: t("place_searching") }]);
+    try {
+      const r = await getJSON(`/api/geocode?q=${encodeURIComponent(q)}&lang=${lang}`);
+      if (seq !== placeSeq) return; // közben új keresés indult
+      const places = r.places || [];
+      if (places.length === 1) pickPlace(places[0]); // egyetlen találat: rögtön kitölti
+      else if (!places.length) showPlaces([{ label: t("place_none") }]);
+      else showPlaces(places.map((p) => ({ label: p.name, sub: p.detail, place: p })));
+    } catch (e) {
+      if (seq === placeSeq) showPlaces([{ label: t("place_error", { e: e.message }) }]);
+    }
+  }
+
+  sField("place-go").addEventListener("click", searchPlace);
+  placeInput.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault(); // ne küldje el a beállításokat
+    searchPlace();
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (placeOpen() && !placeList.contains(e.target) && e.target !== sField("place-go")) closePlaces();
+  });
+
   async function openSettings() {
     settingsMessage("");
     loadedValues = null;
@@ -668,6 +754,9 @@
     settingsBox.classList.remove("hidden");
     $("s-server").classList.toggle("hidden", !cfg.settings_editable);
     sField("clouds-row").classList.toggle("hidden", !cfg.clouds_available);
+    sField("place-row").classList.toggle("hidden", !cfg.geocode_available);
+    placeInput.value = "";
+    closePlaces();
     if (!cfg.settings_editable) return;
     // Első indításkor (nincs helyszín) nem lehet bezárni: előbb meg kell adni.
     $("s-cancel").classList.toggle("hidden", !cfg.has_center);
@@ -830,6 +919,7 @@
     // előbb a lenyíló lista zárul
     const open = [layerPicker, langPicker, unitsPicker, metarPicker].find((p) => p.isOpen());
     if (open) open.close();
+    else if (placeOpen()) closePlaces();
     else closeSettings();
   });
 
@@ -1056,6 +1146,7 @@
     }
     visited.add(next);
     setSelected(next);
+    startPulse(next, 1);
   }
 
   function holdOn(hex) {
@@ -1302,6 +1393,43 @@
 
   let lastScreen = [];
 
+  // Kiemelés az újonnan kiemelt gép körül, hogy a térképen is könnyű legyen megtalálni: a listából választva
+  // két táguló, elhalványuló kör (~1,6 mp), automatikus váltáskor egy (~1,2 mp).
+  // Lite módban animáció helyett egy álló kör ugyanennyi ideig.
+  let pulse = null; // { hex, start, waves, ms }
+
+  function startPulse(hex, waves) {
+    pulse = { hex, start: performance.now(), waves, ms: waves > 1 ? 1600 : 1200 };
+    requestDraw();
+  }
+
+  function drawPulse(x, y, nowMs) {
+    const t = (nowMs - pulse.start) / pulse.ms;
+    ctx.save();
+    ctx.strokeStyle = "#4fc3f7";
+    if (lite) {
+      ctx.globalAlpha = 0.9;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(x, y, 28, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      const delays = pulse.waves > 1 ? [0, 0.35] : [0]; // a hullámok egymás után indulnak
+      const span = 1 - delays[delays.length - 1];
+      for (const delay of delays) {
+        const k = (t - delay) / span;
+        if (k <= 0 || k >= 1) continue;
+        const ease = 1 - (1 - k) ** 3;
+        ctx.globalAlpha = (1 - k) * 0.9;
+        ctx.lineWidth = 3 * (1 - k) + 1;
+        ctx.beginPath();
+        ctx.arc(x, y, 16 + ease * 38, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
   function drawPlane(x, y, a, selected, nowMs) {
     const shape = shapeOf(a);
     ctx.save();
@@ -1481,6 +1609,11 @@
       if (hex === selectedHex) selected = { x: c.x, y: c.y, a: p.data };
       else drawPlane(c.x, c.y, p.data, false, nowMs);
     }
+    if (pulse && nowMs - pulse.start >= pulse.ms) pulse = null;
+    if (pulse) {
+      const s = screen.find((p) => p.hex === pulse.hex);
+      if (s) drawPulse(s.x, s.y, nowMs);
+    }
     if (selected) drawPlane(selected.x, selected.y, selected.a, true, nowMs); // a kijelölt legyen felül
     positionBubble(selected, size);
     lastScreen = screen;
@@ -1498,6 +1631,11 @@
   }
 
   function nextDelay() {
+    if (pulse) {
+      const left = pulse.ms - (performance.now() - pulse.start);
+      if (lite) return Math.max(16, left); // az álló kör a végén tűnjön el
+      return Math.min(1000 / 30, Math.max(16, left)); // az animáció idejére sűrűbben
+    }
     if (!lite) return FRAME_MS;
     const ms = maxPxPerSec > 0 ? 1000 / maxPxPerSec : 2000;
     return Math.min(2000, Math.max(200, ms));
@@ -1544,7 +1682,10 @@
         el("td", "num al", fmtAlt(a)),
         el("td", "num di", distText(a.dist_nm * NM_TO_KM, 0))
       );
-      tr.addEventListener("click", () => onTap(a.hex));
+      tr.addEventListener("click", () => {
+        onTap(a.hex);
+        if (selectedHex === a.hex) startPulse(a.hex, 2); // rögzítve: mutassuk meg a térképen is
+      });
       list.appendChild(tr);
     }
     // A szám a listában láthatóakat mutatja; ha a lista korlátozott, az összeset is.

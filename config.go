@@ -21,6 +21,7 @@ type Config struct {
 	SettingsFile     string
 	SettingsEditable bool
 	SatelliteEnabled bool // EUMETSAT műholdképek: felhőréteg és élő műholdkép térkép
+	GeocodeEnabled   bool // helykeresés (város/cím → koordináta) a beállításokban
 
 	MapZoom float64 // 0 = automatikus: a térkép a figyelt kört tölti ki
 
@@ -151,6 +152,7 @@ func LoadConfig(configFile string) (*Config, error) {
 		SettingsFile:      p.str("FT_SETTINGS_FILE", "data/settings.json"),
 		SettingsEditable:  p.bool("FT_SETTINGS_EDITABLE", true),
 		SatelliteEnabled:  p.bool("FT_SATELLITE_ENABLED", true),
+		GeocodeEnabled:    p.bool("FT_GEOCODE_ENABLED", true),
 	}
 	d := &c.Defaults
 	// AUTO = a figyelt terület közepéhez legközelebbi jelentő állomás; NONE = nincs METAR.
@@ -190,7 +192,7 @@ func LoadConfig(configFile string) (*Config, error) {
 	// Haladó: a külső API-k címe felülírható (pl. saját adsbdb példány vagy teszt).
 	for name, ptr := range map[string]*string{
 		"FT_ADSBDB_URL": &adsbdbBase, "FT_OPENMETEO_URL": &openMeteoURL,
-		"FT_METAR_URL": &metarURL, "FT_RAINVIEWER_URL": &rainViewerURL,
+		"FT_METAR_URL": &metarURL, "FT_RAINVIEWER_URL": &rainViewerURL, "FT_GEOCODE_URL": &geocodeURL,
 	} {
 		*ptr = p.str(name, *ptr)
 	}

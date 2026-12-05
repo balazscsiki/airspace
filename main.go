@@ -68,6 +68,9 @@ func serve(cfg *Config, client *http.Client) {
 	go sat.Run(ctx)
 
 	app, err := NewApp(cfg, aircraft, weather, NewLookup(cfg, client), NewTiles(cfg, client), sat)
+	if err == nil && cfg.GeocodeEnabled {
+		app.geocoder = NewGeocoder(client)
+	}
 	if err != nil {
 		log.Fatal(err)
 	}

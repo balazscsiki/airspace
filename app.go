@@ -12,6 +12,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -43,6 +44,7 @@ type FrontendConfig struct {
 	CloudsEnabled    bool            `json:"clouds_enabled"`
 	SettingsRev      int64           `json:"settings_rev"`
 	SettingsEditable bool            `json:"settings_editable"`
+	GeocodeAvailable bool            `json:"geocode_available"` // helykeresés a beállításokban
 }
 
 // FrontendLayer – egy választható térkép a felület számára (a csempék a helyi proxyn keresztül jönnek).
@@ -96,6 +98,7 @@ type App struct {
 	lookup    *Lookup
 	tiles     *Tiles
 	satellite *Satellite
+	geocoder  *Geocoder // nil = nincs helykeresés (FT_GEOCODE_ENABLED=0)
 	backlight Backlight
 	page      *template.Template
 	static    fs.FS
@@ -136,6 +139,9 @@ func (a *App) Routes() http.Handler {
 		writeJSON(w, http.StatusOK, weatherResponse{WeatherSnapshot: a.weather.Snapshot(), Satellite: a.satellite.Times()})
 	})
 	mux.HandleFunc("GET /api/metar-stations", a.metarStations)
+	if a.geocoder != nil && a.cfg.SettingsEditable {
+		mux.HandleFunc("GET /api/geocode", a.geocode)
+	}
 	mux.HandleFunc("GET /api/details/{file}", a.details)
 	mux.HandleFunc("GET /api/photo/{file}", a.photo)
 	if a.cfg.BrightnessEnabled { // csak ott, ahol a backend a kijelző háttérvilágítását vezérli
@@ -173,6 +179,7 @@ func (a *App) index(w http.ResponseWriter, r *http.Request) {
 		LookupEnabled: a.cfg.LookupEnabled, BrightnessOn: a.cfg.BrightnessEnabled, MinBrightness: a.cfg.MinBrightness,
 		RadarEnabled: v.RadarEnabled, CloudsAvailable: a.cfg.SatelliteEnabled, CloudsEnabled: v.CloudsEnabled && a.cfg.SatelliteEnabled,
 		SettingsRev: rev, SettingsEditable: a.cfg.SettingsEditable,
+		GeocodeAvailable: a.geocoder != nil && a.cfg.SettingsEditable,
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -293,6 +300,27 @@ func (a *App) metarStations(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"stations": list})
 }
+
+// geocode – helykeresés a beállításokhoz: ?q=város vagy cím&lang=en.
+func (a *App) geocode(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len([]rune(q)) < 2 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "túl rövid keresés"})
+		return
+	}
+	lang := r.URL.Query().Get("lang")
+	if !langRe.MatchString(lang) {
+		lang = ""
+	}
+	places, err := a.geocoder.Search(q, lang)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": shortError(err), "error_code": errorCode(err)})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"places": places})
+}
+
+var langRe = regexp.MustCompile(`^[a-z]{2}$`)
 
 type weatherResponse struct {
 	WeatherSnapshot

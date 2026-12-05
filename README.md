@@ -21,6 +21,7 @@ airspace (one Go process)
       ├─ /api/aircraft.json    aircraft + trails (from memory)
       ├─ /api/weather.json     weather, METAR, radar and satellite times (from memory)
       ├─ /api/metar-stations   nearby reporting METAR stations (for the settings)
+      ├─ /api/geocode          place search: city or address → coordinates ──► OpenStreetMap Nominatim
       ├─ /api/details/<hex>    type, route ──► adsbdb.com        (disk cache)
       ├─ /api/photo/<hex>.jpg  photo proxy ─► airport-data.com  (disk cache)
       ├─ /api/settings         ⚙ settings (GET / POST / DELETE; saved to FT_SETTINGS_FILE)
@@ -98,7 +99,7 @@ The browser remembers these settings, so each device can differ.
 
   The units apply everywhere: aircraft data, the list, the bubble, the range rings, the weather, the METAR, and the radius in the settings.
 - **Lite mode** is for weak devices such as old tablets. When it is on:
-  - The map is fixed to the lightest one, "Dark, no labels": a single layer with no filter and no label layer. The radar has no colour filter.
+  - The map is fixed to the lightest one, "Dark, no labels": a single layer with no filter and no label layer.
   - Nothing animates: the aircraft swap, the bubble, the panel slide and the helicopter rotor all stand still, and the countdown bar is hidden.
   - Aircraft are not redrawn 15 times per second. They are redrawn only often enough for the fastest visible aircraft to move about 1 pixel per frame, which is 1–2 times per second at normal zoom. They are redrawn at once when you move the map or new data arrives.
   - Updates are less frequent: aircraft every 10 s, weather every 5 min, and the clock and status line every 5 s.
@@ -110,13 +111,14 @@ Changing the language, units or lite mode reloads the page. In normal mode, airc
 These settings are stored on the server, so they apply to every open UI.
 
 - The **centre** of the area. You can:
+  - search for a city or address ("Find a place"; with one hit it fills the coordinates at once, otherwise pick from the list);
   - type it, or paste both coordinates at once, e.g. `47.4979, 19.0402`;
   - take it from the current map centre;
   - take it from the browser's location. This only works on `localhost` or HTTPS.
 - The **radius**, in the chosen distance unit.
 - The **METAR station** (see below).
 - The **rotation interval** of the highlighted aircraft.
-- The **rain radar** on or off. Radar returns only show where it is raining.
+- The **rain radar** on or off. Radar returns only show where it is raining. A legend in the bottom-left corner explains the colours (light, moderate, heavy, extreme; snow in light blue). RainViewer's free tiles come in one colour scheme only, so the radar is shown translucent to keep the map readable.
 - The **cloud layer** on or off (see "Satellite images" below).
 
 The server saves these values to `FT_SETTINGS_FILE` (default `data/settings.json`). They override `.env` and survive restarts. After a save, every open UI (the tablet, for example) reloads itself with the new settings. The **Reset (.env)** button deletes the saved file.
@@ -174,6 +176,7 @@ The kind comes from the ADS-B category. If the category is missing, it comes fro
 | `FT_LOOKUP_ENABLED` | 1 | Look up type, photo and route (adsbdb.com) |
 | `FT_RADAR_ENABLED` | 1 | Default for the RainViewer radar (changeable in the ⚙ menu); 0 = not fetched |
 | `FT_CLOUDS_ENABLED` | 0 | Default for the cloud layer (changeable in the ⚙ menu) |
+| `FT_GEOCODE_ENABLED` | 1 | Place search in the settings (OpenStreetMap Nominatim); 0 = off |
 | `FT_SATELLITE_ENABLED` | 1 | EUMETSAT satellite images; 0 = no cloud layer and no live satellite map, and the server does not fetch them |
 | `FT_WEATHER_POLL_SECONDS` | 600 | Weather refresh interval |
 | `FT_MAP_LAYERS` | all | Maps offered in the UI, comma-separated, in this order (see below) |
@@ -190,7 +193,7 @@ The kind comes from the ADS-B category. If the category is missing, it comes fro
 | `FT_BRIGHTNESS_ENABLED` | 0 | Brightness control in the UI (☀ button). Only useful on Linux when the server runs on the machine whose display it controls (`/sys/class/backlight`, with write access) |
 | `FT_BACKLIGHT_DIR` | `/sys/class/backlight` | Location of the backlight controller |
 | `FT_MIN_BRIGHTNESS` | 5 | The UI does not go darker than this |
-| `FT_ADSBDB_URL`, `FT_OPENMETEO_URL`, `FT_METAR_URL`, `FT_RAINVIEWER_URL` | the public URLs | Advanced: your own instance or a test mock |
+| `FT_ADSBDB_URL`, `FT_OPENMETEO_URL`, `FT_METAR_URL`, `FT_RAINVIEWER_URL`, `FT_GEOCODE_URL` | the public URLs | Advanced: your own instance or a test mock |
 
 ## Satellite images (EUMETSAT)
 
@@ -207,6 +210,14 @@ Every 5 minutes the server checks for a newer image, then downloads and caches t
   - It gets blurry when you zoom in far.
 
 Lite mode shows neither.
+
+**Coverage:** the MTG satellite stands over 0° longitude, so the images cover Europe, Africa, the Middle East and the Atlantic. Farther east (e.g. South-East Asia) and in the Americas both layers stay empty.
+
+**Why the radar can show rain where the cloud layer is empty:**
+
+- The cloud layer comes from the infrared image, which only shows cold (high or thick) cloud tops. A lot of rain falls from low, relatively warm layer clouds (stratus, nimbostratus) that look almost like the ground in infrared.
+- The satellite image is about 30 minutes behind, the radar about 10.
+- The radar also shows very weak returns (the beige edge of the colour bar), which are often drizzle or rain that evaporates before reaching the ground.
 
 ## Maps
 
@@ -235,6 +246,7 @@ The label layer is a separate transparent tile layer between the map and the air
 | adsb.fi opendata | aircraft | not needed | max. 250 NM |
 | adsb.lol | aircraft (fallback) | not needed | same format |
 | Open-Meteo | weather | not needed | |
+| OpenStreetMap Nominatim | place search in the settings | not needed | max. 1 request/s and no search-as-you-type: the UI searches on Enter or the button, the server spaces out and caches requests |
 | aviationweather.gov | METAR | not needed | |
 | RainViewer | rain radar | not needed | free tier: max. zoom 7, attribution required |
 | EUMETSAT EUMETView | cloud layer, live satellite | not needed | no fee or access restriction, with "© EUMETSAT" attribution |
@@ -265,6 +277,7 @@ Server log messages are in Hungarian.
 main.go          entry point: serve | seed-tiles | version, -config flag
 config.go        configuration (environment variables + env file)
 settings.go      settings editable from the UI (centre, radius, METAR, rotation, radar, clouds) and their storage
+geocode.go       place search (Nominatim): spacing, cache
 metar.go         METAR: fetching, decoding, nearest station (AUTO), list of nearby stations
 geo.go           distance, tile coordinates
 httpclient.go    HTTP client with User-Agent, error codes
