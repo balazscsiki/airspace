@@ -48,7 +48,14 @@
 
       <section id="list-card" class="card">
         <h2>Közeli gépek <span id="count"></span></h2>
-        <ol id="aircraft-list"></ol>
+        <div class="list-scroll">
+          <table class="ac-table">
+            <thead>
+              <tr><th class="c-sw" aria-label="Szín"></th><th>Gép</th><th>Típus</th><th class="num">Magasság</th><th class="num">Távolság</th></tr>
+            </thead>
+            <tbody id="aircraft-list"></tbody>
+          </table>
+        </div>
       </section>
 
       <footer id="status">Indulás…</footer>
@@ -59,7 +66,17 @@
     <form id="settings-form" class="sheet settings" novalidate autocomplete="off">
       <h2>Beállítások</h2>
       <fieldset>
-        <legend>Figyelt terület</legend>
+        <legend>Ezen az eszközön</legend>
+        <div class="seg" role="radiogroup" aria-label="Elrendezés">
+          <label><input type="radio" name="layout" value="panel"><span>Oldalpanel<small>óra, időjárás, adatlap, lista</small></span></label>
+          <label><input type="radio" name="layout" value="compact"><span>Kompakt<small>csak térkép, buborék a gép mellett</small></span></label>
+        </div>
+        <label id="s-layer-row" class="select">Térkép<select id="s-layer"></select></label>
+        <label class="check lite"><input id="s-lite" type="checkbox"><span>Lite mód<small>Gyenge eszközre: a legkönnyebb térkép, animációk nélkül, ritkább frissítéssel. Váltáskor újratölt.</small></span></label>
+      </fieldset>
+      <div id="s-server">
+      <fieldset>
+        <legend>Figyelt terület (minden eszközön)</legend>
         <div class="row2">
           <label>Szélesség<input id="s-lat" inputmode="decimal" placeholder="pl. 47.4979"></label>
           <label>Hosszúság<input id="s-lon" inputmode="decimal" placeholder="pl. 19.0402"></label>
@@ -75,12 +92,13 @@
         </div>
       </fieldset>
       <fieldset>
-        <legend>Kijelzés</legend>
+        <legend>Kijelzés (minden eszközön)</legend>
         <div class="row2">
           <label>Kiemelt gép váltása (mp)<input id="s-rotate" type="number" min="3" max="600" step="1"></label>
           <label class="check"><input id="s-radar" type="checkbox"> Esőradar</label>
         </div>
       </fieldset>
+      </div>
       <p id="s-msg" class="msg hidden"></p>
       <div class="btn-row end">
         <button type="button" id="s-reset" class="ghost hidden">Visszaállítás (.env)</button>
@@ -88,13 +106,6 @@
         <button type="submit" class="primary">Mentés</button>
       </div>
     </form>
-  </div>
-
-  <div id="maps" class="overlay hidden">
-    <div class="sheet">
-      <h2>Térkép</h2>
-      <div id="map-list" class="map-list"></div>
-    </div>
   </div>
 
   <div id="bright" class="overlay hidden">

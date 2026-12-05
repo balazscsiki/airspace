@@ -59,16 +59,36 @@ Ha nincs `-config` kapcsoló és `FT_CONFIG_FILE` sem, a munkakönyvtár `.env` 
 
 ### ⚙ Beállítások menü
 
-A térkép bal felső sarkában lévő ⚙ gombbal a felületről is állítható:
+A térkép bal felső sarkában lévő ⚙ gombbal a felületről is állítható.
+
+**Ezen az eszközön** (a böngésző jegyzi meg, azonnal érvényes, újratöltés nélkül):
+
+- az **elrendezés**:
+  - *Oldalpanel*: óra, időjárás, a kiemelt gép adatlapja és a közeli gépek listája a térkép mellett. A térkép panel felőli szélén lévő nyíllal a panel bezárható (bezárva a nyíl megfordul). Ilyenkor a térkép teljes szélességű, a gépváltás, az óra és a részletek betöltése szünetel. Egy gépre koppintva a panel újra kinyílik, és azt a gépet mutatja.
+  - *Kompakt*: csak a térkép, kis képernyőre. A kiemelt gép mellett szövegbuborék mutatja az üzemeltetőt, a típust, honnan–hová tart, a magasságot és a sebességet. A gépváltás itt is megy, a buborékra koppintva rögzíthető.
+- a **térkép** (lásd lent),
+- a **Lite mód** gyenge eszközre (például régi tabletre). Bekapcsolva:
+  - a térkép rögzítetten a legkönnyebb („Sötét, feliratok nélkül”: egyetlen réteg, szűrő és felirat-réteg nélkül), a radar színszűrő nélkül jelenik meg;
+  - nincs animáció: a gépváltás, a buborék, a panel be- és kicsúszása és a helikopterrotor is áll, a folyamatosan fogyó csík rejtve;
+  - a gépek nem 15-ször rajzolódnak újra másodpercenként, hanem csak annyiszor, hogy a leggyorsabb látható gép kb. 1 képpontot lépjen (szokásos nagyításon 1–2-szer), térképmozgatáskor és új adatnál azonnal;
+  - ritkább frissítés: a gépek 10, az időjárás 5 percenként, az óra és az állapotsor 5 másodpercenként frissül.
+
+  A váltáskor az oldal újratölt. Normál módban a rajzolás 15 kép/s, de a böngésző csak akkor ébred, amikor rajzolni kell.
+
+**Minden eszközön** (a szerveren tárolódik):
 
 - a figyelt terület **középpontja** (beírva, egyben bemásolva, például `47.4979, 19.0402`, a térkép aktuális közepéből, vagy a böngésző helymeghatározásából; ez utóbbi csak `localhost`-on vagy HTTPS-en működik),
 - a **sugár**, a **METAR állomás**,
 - a kiemelt gép **váltási ideje**,
-- az **esőradar** be- és kikapcsolása.
+- az **esőradar** be- és kikapcsolása. A radarcsíkok csak ott látszanak, ahol éppen esik.
 
 A mentett értékek a szerveren tárolódnak (`FT_SETTINGS_FILE`, alapból `data/settings.json`), és felülírják a `.env` értékeit; újraindítás után is megmaradnak. Mentés után minden megnyitott felület (például a tablet is) magától újratöltődik az új beállításokkal. A **Visszaállítás (.env)** gomb törli a mentett fájlt.
 
-Nyilvános helyen lévő kijelzőn az `FT_SETTINGS_EDITABLE=0` elrejti a menüt, és a szerver is elutasítja a módosítást.
+Nyilvános helyen lévő kijelzőn az `FT_SETTINGS_EDITABLE=0` elrejti a szerveren tárolt beállításokat (az elrendezés és a térkép továbbra is választható), és a szerver is elutasítja a módosítást.
+
+### Gépikonok
+
+Az ikon a gép fajtáját mutatja: utasszállító, nagy (széles törzsű) gép, kisgép, helikopter (forgó rotorral), vitorlázó, ballon, drón és földi jármű. A fajta az ADS-B kategóriából jön, ha az hiányzik, a típuskódból. A szín a magasságot jelzi.
 
 | Változó | Alapérték | Leírás |
 |---|---|---|
@@ -81,12 +101,12 @@ Nyilvános helyen lévő kijelzőn az `FT_SETTINGS_EDITABLE=0` elrejti a menüt,
 | `FT_ADSB_URL` | adsb.fi | `{lat}`, `{lon}`, `{dist}` helyettesítőkkel; saját readsb/tar1090 `aircraft.json` is lehet |
 | `FT_AIRCRAFT_POLL_SECONDS` | 5 | Repülőadat lekérési gyakorisága |
 | `FT_TRAIL_POINTS` | 48 | Nyomvonal hossza (pontok) |
-| `FT_LIST_SIZE` | 8 | Hány gép legyen a listában |
+| `FT_LIST_SIZE` | 0 | Hány gép legyen a listában; 0 = mind (a lista görgethető) |
 | `FT_ROTATE_SECONDS` | 15 | Ennyi mp-enként vált a kiemelt gép (3–600) |
 | `FT_HOLD_SECONDS` | 45 | Koppintás után ennyi mp-ig marad a kiválasztott gépen |
 | `FT_ROTATE_SKIP_GROUND` | 1 | A földön álló gépeket kihagyja a váltásból |
 | `FT_LOOKUP_ENABLED` | 1 | Típus, fotó, útvonal lekérése (adsbdb.com) |
-| `FT_RADAR_ENABLED` | 1 | RainViewer radar; 0 = nem kéri le, és nincs Radar gomb |
+| `FT_RADAR_ENABLED` | 1 | RainViewer radar alapértéke (a ⚙ menüben átállítható); 0 = nem kéri le |
 | `FT_WEATHER_POLL_SECONDS` | 600 | Időjárás frissítése |
 | `FT_MAP_LAYERS` | mind | A felületen kínált térképek, vesszővel, ebben a sorrendben (lásd lent) |
 | `FT_MAP_DEFAULT` | a lista első eleme (`dark`) | Az alapértelmezett térkép |
@@ -98,7 +118,7 @@ Nyilvános helyen lévő kijelzőn az `FT_SETTINGS_EDITABLE=0` elrejti a menüt,
 | `FT_TILE_CACHE_DIR` | `data/tiles` | Térkép-cache |
 | `FT_CACHE_DIR` | `data/cache` | Gép-, útvonal- és fotó-cache |
 | `FT_SETTINGS_FILE` | `data/settings.json` | A ⚙ menüben mentett beállítások helye |
-| `FT_SETTINGS_EDITABLE` | 1 | 0 = a ⚙ menü rejtve, a beállítás a felületről nem módosítható |
+| `FT_SETTINGS_EDITABLE` | 1 | 0 = a szerveren tárolt beállítások a felületről nem módosíthatók (a ⚙ menüben csak az eszköz-beállítások maradnak) |
 | `FT_BRIGHTNESS_ENABLED` | 0 | Fényerő-állítás a felületről (☀ gomb). Csak Linuxon van értelme, ha a szerver ugyanazon a gépen fut, amelyiknek a kijelzőjét vezérli (`/sys/class/backlight`, írási joggal) |
 | `FT_BACKLIGHT_DIR` | `/sys/class/backlight` | A háttérvilágítás vezérlőjének helye |
 | `FT_MIN_BRIGHTNESS` | 5 | Ennél sötétebbre nem engedi a felület |
@@ -106,7 +126,7 @@ Nyilvános helyen lévő kijelzőn az `FT_SETTINGS_EDITABLE=0` elrejti a menüt,
 
 ## Térképek
 
-A bal felső **Térkép** gombbal lehet váltani. A választást a böngésző megjegyzi, így eszközönként más térkép is lehet; új eszközön az `FT_MAP_DEFAULT` az alapértelmezett.
+A ⚙ Beállításokban lehet váltani. A választást a böngésző megjegyzi, így eszközönként más térkép is lehet; új eszközön az `FT_MAP_DEFAULT` az alapértelmezett.
 
 | Azonosító | Név | Forrás | Feliratok | Előtölthető |
 |---|---|---|---|---|

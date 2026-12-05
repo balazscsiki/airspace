@@ -134,7 +134,7 @@ func LoadConfig(configFile string) (*Config, error) {
 		FrontendPoll:      p.seconds("FT_FRONTEND_POLL_SECONDS", 3),
 		TrailPoints:       p.int("FT_TRAIL_POINTS", 48), // 48 × 5 mp ≈ 4 perc
 		StaleAfter:        p.seconds("FT_STALE_SECONDS", 60),
-		ListSize:          p.int("FT_LIST_SIZE", 8),
+		ListSize:          max(0, p.int("FT_LIST_SIZE", 0)), // 0 = mind (a lista görgethető)
 		HoldSeconds:       p.float("FT_HOLD_SECONDS", 45),
 		RotateSkipGround:  p.bool("FT_ROTATE_SKIP_GROUND", true),
 		IdleRecenter:      p.seconds("FT_IDLE_RECENTER_SECONDS", 90),
