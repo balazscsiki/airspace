@@ -314,8 +314,8 @@ func TestLookup(t *testing.T) {
 		case r.URL.Path == "/v0/aircraft/4CA87C":
 			w.Write([]byte(`{"response":{"aircraft":{"type":"737 MAX 8-200","icao_type":"B38M","manufacturer":"Boeing",
 				"registration":"EI-HGA","registered_owner":"Ryanair","url_photo":"` + "http://" + r.Host + `/photo.jpg"},
-				"flightroute":{"airline":{"name":"Ryanair"},"origin":{"iata_code":"BUD","icao_code":"LHBP","municipality":"Budapest"},
-				"destination":{"iata_code":"STN","icao_code":"EGSS","municipality":"London"}}}}`))
+				"flightroute":{"airline":{"name":"Ryanair"},"origin":{"iata_code":"BUD","icao_code":"LHBP","municipality":"Budapest","country_iso_name":"HU","latitude":47.43,"longitude":19.26},
+				"destination":{"iata_code":"STN","icao_code":"EGSS","municipality":"London","latitude":51.88,"longitude":0.24}}}}`))
 		case strings.HasPrefix(r.URL.Path, "/v0/aircraft/"):
 			w.WriteHeader(http.StatusNotFound)
 			w.Write([]byte(`{"response":"unknown aircraft"}`))
@@ -335,6 +335,9 @@ func TestLookup(t *testing.T) {
 	if err != nil || r.Route == nil || r.Route.Destination.IATA != "STN" || r.Aircraft.Manufacturer != "Boeing" ||
 		r.Aircraft.Photo == nil || *r.Aircraft.Photo != "/api/photo/4ca87c.jpg" {
 		t.Fatalf("lookup: %v %+v", err, r)
+	}
+	if o := r.Route.Origin; o.CC != "HU" || o.Lat == nil || *o.Lat != 47.43 || o.Lon == nil || *o.Lon != 19.26 {
+		t.Fatalf("a reptér koordinátái kellenek az irány ellenőrzéséhez: %+v", o)
 	}
 	n := len(calls)
 	if _, err := l.Get("4ca87c", "RYR12AB"); err != nil || len(calls) != n {

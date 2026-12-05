@@ -1377,9 +1377,11 @@
     setText(bubbleParts.op, (route && route.airline) || (ac && ac.owner) || "");
     const tt = typeText(a, ac);
     setText(bubbleParts.type, tt === "–" ? "" : tt);
-    if (route && (route.origin || route.destination)) {
-      const [oc, ocity] = airportParts(route.origin);
-      const [dc, dcity] = airportParts(route.destination);
+    const legs = route && (route.origin || route.destination) ? routeLegs(a, route) : null;
+    if (legs) {
+      const [from, to] = legs;
+      const [oc, ocity] = airportParts(from);
+      const [dc, dcity] = airportParts(to);
       setText(bubbleParts.route, `${oc} → ${dc}`);
       setText(bubbleParts.cities, ocity || dcity ? `${ocity || "?"} – ${dcity || "?"}` : "");
     } else {
@@ -1550,9 +1552,54 @@
     img.src = photo;
   }
 
+  // A hívójelhez rendelt útvonal (adsbdb) nem a géptől jön, és gyakran téves:
+  // - sok légitársaság oda-vissza ugyanazt a hívójelet használja (pl. DLH11A: MUC→FUE és FUE→MUC), az adatbázisban
+  //   pedig csak az egyik irány van. Ha a gép egyértelműen az indulási reptér felé repül és a céltól távolodik,
+  //   megfordítjuk (a reptér közelében – felszállás, körözés – nem döntünk);
+  // - máskor egy egészen más járat útvonala (pl. WZZ8005 a figyelt terület fölött „Vilnius → London”). Ha a gép messze van
+  //   a két reptér közti főkörtől, vagy nem a kettő között jár, az útvonalat nem írjuk ki.
+  // A mért jó útvonalaknál a gép legfeljebb ~2%-kal (néhány tucat–170 km-re) tér el a főkörtől.
+  const EARTH_KM = 6371;
+  const RAD = Math.PI / 180;
+  const bearingRad = (lat1, lon1, lat2, lon2) => {
+    const y = Math.sin((lon2 - lon1) * RAD) * Math.cos(lat2 * RAD);
+    const x = Math.cos(lat1 * RAD) * Math.sin(lat2 * RAD) - Math.sin(lat1 * RAD) * Math.cos(lat2 * RAD) * Math.cos((lon2 - lon1) * RAD);
+    return Math.atan2(y, x);
+  };
+  const arcRad = (lat1, lon1, lat2, lon2) => { // középponti szög (radián)
+    const h = Math.sin(((lat2 - lat1) * RAD) / 2) ** 2 +
+      Math.cos(lat1 * RAD) * Math.cos(lat2 * RAD) * Math.sin(((lon2 - lon1) * RAD) / 2) ** 2;
+    return 2 * Math.asin(Math.min(1, Math.sqrt(h)));
+  };
+  const angleDiff = (a, b) => Math.abs((((a - b) % 360) + 540) % 360 - 180);
+  const hasPos = (ap) => ap && isNum(ap.lat) && isNum(ap.lon);
+
+  // [honnan, hová], vagy null, ha az útvonal nem lehet ezé a gépé.
+  function routeLegs(a, route) {
+    const o = route.origin;
+    const d = route.destination;
+    if (route.midpoint || !hasPos(o) || !hasPos(d) || !isNum(a.lat) || !isNum(a.lon)) return [o, d];
+    // Eltérés a főkörtől (cross-track) és a főkör menti hely (along-track), km-ben.
+    const len = arcRad(o.lat, o.lon, d.lat, d.lon) * EARTH_KM;
+    const fromO = arcRad(o.lat, o.lon, a.lat, a.lon);
+    const dTheta = bearingRad(o.lat, o.lon, a.lat, a.lon) - bearingRad(o.lat, o.lon, d.lat, d.lon);
+    const xt = Math.asin(Math.sin(fromO) * Math.sin(dTheta)) * EARTH_KM;
+    const along = Math.sign(Math.cos(dTheta)) * Math.acos(Math.min(1, Math.cos(fromO) / Math.cos(xt / EARTH_KM))) * EARTH_KM;
+    const slack = Math.max(150, len * 0.1);
+    if (Math.abs(xt) > slack || along < -slack || along > len + slack) return null;
+    if (a.ground || !isNum(a.track)) return [o, d];
+    const toOrig = angleDiff(a.track, bearingRad(a.lat, a.lon, o.lat, o.lon) / RAD);
+    const toDest = angleDiff(a.track, bearingRad(a.lat, a.lon, d.lat, d.lon) / RAD);
+    // ~40 km-en belül (felszállás, körözés, bevezető forduló) az irány nem mond semmit.
+    const near = (ap) => Math.abs(a.lat - ap.lat) < 0.4 && Math.abs(a.lon - ap.lon) < 0.6;
+    return toOrig < 45 && toDest > 90 && !near(o) && !near(d) ? [d, o] : [o, d];
+  }
+
   function airportParts(ap) {
     if (!ap) return ["?", ""];
-    return [ap.iata || ap.icao || "?", ap.city || ap.name || ""];
+    const place = ap.city || ap.name || "";
+    const cc = ap.country_iso ? `(${ap.country_iso})` : "";
+    return [ap.iata || ap.icao || "?", [place, cc].filter(Boolean).join(" ")];
   }
 
   function renderFocus() {
@@ -1579,9 +1626,11 @@
     renderPhoto(a.hex, a, info);
 
     const routeBox = $("f-route");
-    if (route && (route.origin || route.destination)) {
-      const [oc, ocity] = airportParts(route.origin);
-      const [dc, dcity] = airportParts(route.destination);
+    const legs = route && (route.origin || route.destination) ? routeLegs(a, route) : null;
+    if (legs) {
+      const [from, to] = legs;
+      const [oc, ocity] = airportParts(from);
+      const [dc, dcity] = airportParts(to);
       $("f-orig-code").textContent = oc;
       $("f-orig-city").textContent = ocity;
       $("f-dest-code").textContent = dc;

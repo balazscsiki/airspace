@@ -243,7 +243,12 @@ The label layer is a separate transparent tile layer between the map and the air
 | adsbdb.com | type, registration, route, photo URL | not needed | |
 | airport-data.com | photo | not needed | the UI shows "Photo: airport-data.com" |
 
-> The route (origin and destination) **does not come from the aircraft**. A community database assigns it to the callsign. For scheduled flights it is usually right, but it can be stale or missing.
+> The route (origin and destination) **does not come from the aircraft**. A community database assigns it to the callsign. For scheduled flights it is usually right, but it can be stale or missing. The UI therefore checks it against the aircraft's position and track:
+>
+> - If the aircraft is far from the great circle between the two airports, or is not between them, the route belongs to another flight and is not shown. Correct routes measured within about 2%; the limit is 150 km or 10% of the route length, whichever is larger.
+> - Many airlines use the same callsign in both directions. If the aircraft is clearly flying towards the origin and away from the destination, the route is shown reversed. Within about 40 km of either airport the direction is ignored.
+>
+> Airports are shown with their country's ISO code, e.g. "Munich (DE)".
 
 ## Translations
 

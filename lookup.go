@@ -13,6 +13,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -42,6 +43,11 @@ type Airport struct {
 	Name    string `json:"name"`
 	City    string `json:"city"`
 	Country string `json:"country"`
+	CC      string `json:"country_iso,omitempty"` // ISO 3166-1 alpha-2, pl. "DE"
+	// A felület ebből ellenőrzi az irányt: a hívójelhez rendelt útvonal sokszor csak az egyik irányé
+	// (pl. a DLH11A oda-vissza ugyanaz), ilyenkor fordítva jelenítjük meg.
+	Lat *float64 `json:"lat,omitempty"`
+	Lon *float64 `json:"lon,omitempty"`
 }
 
 type Route struct {
@@ -82,11 +88,14 @@ type LookupResult struct {
 
 // --- az adsbdb válaszának szerkezete
 type dbAirport struct {
-	ICAO         string `json:"icao_code"`
-	IATA         string `json:"iata_code"`
-	Name         string `json:"name"`
-	Municipality string `json:"municipality"`
-	Country      string `json:"country_name"`
+	ICAO         string   `json:"icao_code"`
+	IATA         string   `json:"iata_code"`
+	Name         string   `json:"name"`
+	Municipality string   `json:"municipality"`
+	Country      string   `json:"country_name"`
+	CountryISO   string   `json:"country_iso_name"`
+	Latitude     *float64 `json:"latitude"`
+	Longitude    *float64 `json:"longitude"`
 }
 
 type dbRoute struct {
@@ -130,7 +139,8 @@ func toAirport(a *dbAirport) *Airport {
 	if a == nil || (a.ICAO == "" && a.IATA == "" && a.Name == "") {
 		return nil
 	}
-	return &Airport{ICAO: a.ICAO, IATA: a.IATA, Name: a.Name, City: a.Municipality, Country: a.Country}
+	return &Airport{ICAO: a.ICAO, IATA: a.IATA, Name: a.Name, City: a.Municipality, Country: a.Country,
+		CC: a.CountryISO, Lat: a.Latitude, Lon: a.Longitude}
 }
 
 func toRoute(r *dbRoute) *Route {
@@ -172,7 +182,12 @@ type Lookup struct {
 	mu     sync.Mutex // egyszerre egy külső lekérés: kíméli a szolgáltatót és a tabletet
 }
 
+// routeKind – az útvonal-cache mappája. A repterek koordinátái óta új név: a régi ("route") bejegyzésekből
+// hiányoznak, ezért azokat induláskor töröljük, és újra lekérjük.
+const routeKind = "routes"
+
 func NewLookup(cfg *Config, client *http.Client) *Lookup {
+	os.RemoveAll(filepath.Join(cfg.CacheDir, "route"))
 	return &Lookup{cfg: cfg, client: client}
 }
 
@@ -233,7 +248,7 @@ func (l *Lookup) Get(hex, callsign string) (*LookupResult, error) {
 	ac, acOK := l.cached("aircraft", hex)
 	rt, rtOK := cacheEntry{}, true
 	if callsign != "" {
-		rt, rtOK = l.cached("route", callsign)
+		rt, rtOK = l.cached(routeKind, callsign)
 	}
 
 	if !acOK || !rtOK {
@@ -250,7 +265,7 @@ func (l *Lookup) Get(hex, callsign string) (*LookupResult, error) {
 			b := parseDB(body)
 			ac = l.store("aircraft", hex, toAircraftInfo(b.Aircraft))
 			if callsign != "" {
-				rt = l.store("route", callsign, toRoute(b.FlightRoute))
+				rt = l.store(routeKind, callsign, toRoute(b.FlightRoute))
 			}
 		case http.StatusNotFound:
 			ac = l.store("aircraft", hex, nil)
@@ -261,9 +276,9 @@ func (l *Lookup) Get(hex, callsign string) (*LookupResult, error) {
 				}
 				switch st2 {
 				case http.StatusOK:
-					rt = l.store("route", callsign, toRoute(parseDB(b2).FlightRoute))
+					rt = l.store(routeKind, callsign, toRoute(parseDB(b2).FlightRoute))
 				case http.StatusNotFound:
-					rt = l.store("route", callsign, nil)
+					rt = l.store(routeKind, callsign, nil)
 				default:
 					return nil, &httpStatusError{Code: st2, URL: "adsbdb callsign"}
 				}

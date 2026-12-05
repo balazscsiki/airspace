@@ -193,7 +193,12 @@ A felirat-réteg külön átlátszó csempe a térkép és a repülők között,
 | adsbdb.com | típus, lajstrom, útvonal, fotó-URL | nem kell | |
 | airport-data.com | fotó | nem kell | a felületen „Fotó: airport-data.com” felirat jelenik meg |
 
-> Az útvonal (honnan–hová) **nem a géptől jön**: egy közösségi adatbázis rendeli hozzá a hívójelhez. Menetrendszerű járatoknál általában jó, de lehet elavult vagy hiányzó.
+> Az útvonal (honnan–hová) **nem a géptől jön**: egy közösségi adatbázis rendeli hozzá a hívójelhez. Menetrendszerű járatoknál általában jó, de lehet elavult vagy hiányzó. Ezért a felület összeveti a gép helyzetével és irányával:
+>
+> - Ha a gép messze van a két reptér közti főkörtől, vagy nem a kettő között jár, az útvonal egy másik járaté, és nem jelenik meg. A jó útvonalak a mérések szerint kb. 2%-on belül vannak; a határ 150 km vagy az útvonal hosszának 10%-a, amelyik nagyobb.
+> - Sok légitársaság oda-vissza ugyanazt a hívójelet használja. Ha a gép egyértelműen az indulási reptér felé repül és a céltól távolodik, az útvonal fordítva jelenik meg. Bármelyik reptértől kb. 40 km-en belül az irányt nem veszi figyelembe.
+>
+> A repterek mellett zárójelben az ország ISO-kódja áll, pl. „Munich (DE)”.
 
 ## Fájlok
 
