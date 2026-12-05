@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -38,6 +39,8 @@ type FrontendConfig struct {
 	BrightnessOn     bool            `json:"brightness_enabled"`
 	MinBrightness    int             `json:"min_brightness"`
 	RadarEnabled     bool            `json:"radar_enabled"`
+	CloudsAvailable  bool            `json:"clouds_available"` // EUMETSAT műholdképek engedélyezve
+	CloudsEnabled    bool            `json:"clouds_enabled"`
 	SettingsRev      int64           `json:"settings_rev"`
 	SettingsEditable bool            `json:"settings_editable"`
 }
@@ -51,6 +54,7 @@ type FrontendLayer struct {
 	MaxNativeZoom int            `json:"max_native_zoom"`
 	Filter        string         `json:"filter,omitempty"`
 	Labels        *FrontendLayer `json:"labels,omitempty"`
+	Live          string         `json:"live,omitempty"` // időben változó műholdkép: az URL {time} helyére a legfrissebb időpont kerül
 }
 
 func (a *App) frontendLayers() []FrontendLayer {
@@ -63,8 +67,12 @@ func (a *App) frontendLayers() []FrontendLayer {
 		if l.MaxZoom > 0 {
 			mz = min(mz, l.MaxZoom)
 		}
-		return FrontendLayer{ID: l.ID, Name: l.Name, URL: "/tiles/" + l.ID + "/{z}/{x}/{y}.png",
+		fl := FrontendLayer{ID: l.ID, Name: l.Name, URL: "/tiles/" + l.ID + "/{z}/{x}/{y}.png",
 			Attribution: l.Attribution, MaxNativeZoom: mz, Filter: l.Filter}
+		if l.Live != "" {
+			fl.URL, fl.Live = "/sat/"+l.Live+"/{time}/{z}/{x}/{y}", l.Live
+		}
+		return fl
 	}
 	var out []FrontendLayer
 	for _, l := range a.cfg.TileLayers {
@@ -87,13 +95,14 @@ type App struct {
 	weather   *WeatherPoller
 	lookup    *Lookup
 	tiles     *Tiles
+	satellite *Satellite
 	backlight Backlight
 	page      *template.Template
 	static    fs.FS
 	version   string // a statikus fájlok hash-e: cache-törés frissítéskor
 }
 
-func NewApp(cfg *Config, aircraft *AircraftPoller, weather *WeatherPoller, lookup *Lookup, tiles *Tiles) (*App, error) {
+func NewApp(cfg *Config, aircraft *AircraftPoller, weather *WeatherPoller, lookup *Lookup, tiles *Tiles, sat *Satellite) (*App, error) {
 	page, err := template.ParseFS(webFS, "web/index.html")
 	if err != nil {
 		return nil, err
@@ -103,13 +112,13 @@ func NewApp(cfg *Config, aircraft *AircraftPoller, weather *WeatherPoller, looku
 		return nil, err
 	}
 	h := sha1.New()
-	for _, name := range []string{"app.js", "app.css"} {
+	for _, name := range []string{"app.js", "app.css", "i18n.js"} {
 		if b, err := fs.ReadFile(static, name); err == nil {
 			h.Write(b)
 		}
 	}
 	return &App{
-		cfg: cfg, aircraft: aircraft, weather: weather, lookup: lookup, tiles: tiles,
+		cfg: cfg, aircraft: aircraft, weather: weather, lookup: lookup, tiles: tiles, satellite: sat,
 		backlight: Backlight{dir: cfg.BacklightDir},
 		page:      page, static: static, version: hex.EncodeToString(h.Sum(nil))[:10],
 	}, nil
@@ -123,8 +132,10 @@ func (a *App) Routes() http.Handler {
 		writeJSON(w, http.StatusOK, a.aircraft.Snapshot())
 	})
 	mux.HandleFunc("GET /api/weather.json", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, a.weather.Snapshot())
+		// A műholdképek legfrissebb időpontja is itt megy: a felület ebből rakja össze a csempék címét.
+		writeJSON(w, http.StatusOK, weatherResponse{WeatherSnapshot: a.weather.Snapshot(), Satellite: a.satellite.Times()})
 	})
+	mux.HandleFunc("GET /api/metar-stations", a.metarStations)
 	mux.HandleFunc("GET /api/details/{file}", a.details)
 	mux.HandleFunc("GET /api/photo/{file}", a.photo)
 	if a.cfg.BrightnessEnabled { // csak ott, ahol a backend a kijelző háttérvilágítását vezérli
@@ -135,6 +146,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /api/settings", a.saveSettings)
 	mux.HandleFunc("DELETE /api/settings", a.resetSettings)
 	mux.HandleFunc("GET /tiles/{layer}/{z}/{x}/{file}", a.tile)
+	mux.HandleFunc("GET /sat/{product}/{time}/{z}/{x}/{y}", a.satTile)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
 		io.WriteString(w, "ok")
@@ -159,7 +171,8 @@ func (a *App) index(w http.ResponseWriter, r *http.Request) {
 		RotateMS: int64(v.RotateSeconds * 1000), HoldMS: int64(a.cfg.HoldSeconds * 1000),
 		RotateSkipGround: a.cfg.RotateSkipGround, IdleRecenterMS: a.cfg.IdleRecenter.Milliseconds(),
 		LookupEnabled: a.cfg.LookupEnabled, BrightnessOn: a.cfg.BrightnessEnabled, MinBrightness: a.cfg.MinBrightness,
-		RadarEnabled: v.RadarEnabled, SettingsRev: rev, SettingsEditable: a.cfg.SettingsEditable,
+		RadarEnabled: v.RadarEnabled, CloudsAvailable: a.cfg.SatelliteEnabled, CloudsEnabled: v.CloudsEnabled && a.cfg.SatelliteEnabled,
+		SettingsRev: rev, SettingsEditable: a.cfg.SettingsEditable,
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -265,6 +278,46 @@ func (a *App) tile(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, path) // a Content-Type a fájl tartalmából (PNG vagy JPEG)
 }
 
+// metarStations – a beállítások METAR-választójához: a megadott pont körüli, éppen jelentő állomások.
+func (a *App) metarStations(w http.ResponseWriter, r *http.Request) {
+	lat, errLat := strconv.ParseFloat(r.URL.Query().Get("lat"), 64)
+	lon, errLon := strconv.ParseFloat(r.URL.Query().Get("lon"), 64)
+	if errLat != nil || errLon != nil || math.Abs(lat) > 85 || math.Abs(lon) > 180 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "érvénytelen koordináta"})
+		return
+	}
+	list, err := a.weather.MetarStations(lat, lon)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": shortError(err)})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"stations": list})
+}
+
+type weatherResponse struct {
+	WeatherSnapshot
+	Satellite map[string]string `json:"satellite"` // termék -> legfrissebb időpont (pl. "clouds", "geocolour")
+}
+
+// satTile – műholdas csempe; az időpont a címben van, így a böngésző nyugodtan cache-elheti.
+func (a *App) satTile(w http.ResponseWriter, r *http.Request) {
+	z, errZ := strconv.Atoi(r.PathValue("z"))
+	x, errX := strconv.Atoi(r.PathValue("x"))
+	y, errY := strconv.Atoi(r.PathValue("y"))
+	if errZ != nil || errX != nil || errY != nil {
+		http.NotFound(w, r)
+		return
+	}
+	path, ct, ok := a.satellite.Tile(r.PathValue("product"), r.PathValue("time"), z, x, y)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
+	http.ServeFile(w, r, path)
+}
+
 // --- beállítások (⚙ menü)
 
 type settingsResponse struct {
@@ -314,7 +367,12 @@ func (a *App) saveSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.cfg.Live.Set(v); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		resp := map[string]any{"error": err.Error()}
+		var ve *ValidationError
+		if errors.As(err, &ve) {
+			resp["fields"] = ve.Fields // a felület ezek alapján, a saját nyelvén írja ki a hibát
+		}
+		writeJSON(w, http.StatusBadRequest, resp)
 		return
 	}
 	log.Printf("beállítások módosítva a felületről: %+v", a.cfg.Live.Get())

@@ -25,35 +25,45 @@ type LiveValues struct {
 	MetarStation  string  `json:"metar_station"`
 	RotateSeconds float64 `json:"rotate_seconds"`
 	RadarEnabled  bool    `json:"radar_enabled"`
+	CloudsEnabled bool    `json:"clouds_enabled"` // felhőréteg (EUMETSAT infravörös műholdkép)
 }
 
 func (v LiveValues) RadiusNM() float64 { return v.RadiusKM / 1.852 }
 
 var metarRe = regexp.MustCompile(`^[A-Z0-9]{3,4}$`)
 
+// ValidationError – a hibás mezők listájával: a felület ezek alapján a saját nyelvén írja ki a hibát.
+type ValidationError struct {
+	Fields []string // a JSON mezőnevek, pl. "center_lat"
+	msgs   []string
+}
+
+func (e *ValidationError) Error() string { return strings.Join(e.msgs, "; ") }
+
 // Validate – az értékek ellenőrzése és normalizálása (mentés előtt).
 func (v *LiveValues) Validate() error {
-	var errs []string
+	var errs, fields []string
+	bad := func(field, msg string) { fields, errs = append(fields, field), append(errs, msg) }
 	v.MetarStation = strings.ToUpper(strings.TrimSpace(v.MetarStation))
 	if v.HasCenter {
 		if v.CenterLat < -85 || v.CenterLat > 85 {
-			errs = append(errs, "a szélesség -85 és 85 között legyen")
+			bad("center_lat", "a szélesség -85 és 85 között legyen")
 		}
 		if v.CenterLon < -180 || v.CenterLon > 180 {
-			errs = append(errs, "a hosszúság -180 és 180 között legyen")
+			bad("center_lon", "a hosszúság -180 és 180 között legyen")
 		}
 	}
 	if v.RadiusKM < 1 || v.RadiusKM > 463 {
-		errs = append(errs, "a sugár 1 és 463 km között legyen")
+		bad("radius_km", "a sugár 1 és 463 km között legyen")
 	}
 	if v.MetarStation != "" && !metarRe.MatchString(v.MetarStation) {
-		errs = append(errs, "a METAR állomás 3–4 betűs ICAO kód legyen (pl. LHBP), vagy üres")
+		bad("metar_station", "a METAR állomás 3–4 betűs ICAO kód legyen (pl. LHBP), AUTO vagy üres")
 	}
 	if v.RotateSeconds < 3 || v.RotateSeconds > 600 {
-		errs = append(errs, "a váltási idő 3 és 600 mp között legyen")
+		bad("rotate_seconds", "a váltási idő 3 és 600 mp között legyen")
 	}
 	if len(errs) > 0 {
-		return errors.New(strings.Join(errs, "; "))
+		return &ValidationError{Fields: fields, msgs: errs}
 	}
 	return nil
 }

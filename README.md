@@ -1,183 +1,280 @@
-# Légtér (airspace)
+# Airspace
 
-Repülőkövető kijelző böngészőben: térkép a környéken repülő gépekkel (élő ADS-B adatok), nyomvonallal, magasság szerinti színezéssel, időjárással, METAR-ral és esőradarral. Egy kártya váltakozva mutatja a gépek adatait (fotó, típus, honnan–hová), koppintásra egy gépen marad. Minden metrikus mértékegységben jelenik meg.
+**English** · [Magyar](README.hu.md)
 
-A backend **egyetlen Go bináris** (csak standard könyvtár, kb. 9 MB, futás közben kb. 15 MB RAM). Bármilyen gépen futtatható (Mac, Linux, Raspberry Pi, régi tablet), a felület bármilyen böngészőből megnyitható: laptopról, telefonról vagy kioszk módban futó kijelzőről. Az elrendezés igazodik a képernyő méretéhez és tájolásához.
+A flight-tracking display in the browser. It shows a map of the aircraft flying nearby from live ADS-B data, with:
+
+- trails, and colours by altitude;
+- weather, METAR, a rain radar and satellite clouds.
+
+A card cycles through the aircraft and shows each one's photo, type, origin and destination. Tap an aircraft to keep the card on it. The interface comes in English, German or Hungarian, with metric, imperial or aviation units.
+
+The backend is **a single Go binary**. It uses the standard library only, is about 9 MB, and takes about 15 MB of RAM while running. It runs on any machine: a Mac, Linux, a Raspberry Pi or an old tablet. Any browser can open the interface: a laptop, a phone, or a display in kiosk mode. The layout adapts to the screen size and orientation.
 
 ```
-airspace (egy Go folyamat)
- ├─ goroutine: ADS-B lekérés 5 mp-enként ──► adsb.fi / adsb.lol / saját readsb
- ├─ goroutine: időjárás 10 percenként ─────► Open-Meteo, METAR, RainViewer
+airspace (one Go process)
+ ├─ goroutine: ADS-B every 5 s ───────────► adsb.fi / adsb.lol / your own readsb
+ ├─ goroutine: weather every 10 min ──────► Open-Meteo, METAR, RainViewer
+ ├─ goroutine: satellite time every 5 min ► EUMETSAT
  └─ HTTP (FT_LISTEN)
-      ├─ /                     felület (beágyazott HTML/JS/CSS + Leaflet)
-      ├─ /api/aircraft.json    gépek + nyomvonal (memóriából)
-      ├─ /api/weather.json     időjárás (memóriából)
-      ├─ /api/details/<hex>    típus, útvonal ──► adsbdb.com   (lemez-cache)
-      ├─ /api/photo/<hex>.jpg  fotó-proxy ──────► airport-data.com (lemez-cache)
-      ├─ /api/settings         ⚙ beállítások (GET / POST / DELETE; mentés: FT_SETTINGS_FILE)
-      ├─ /api/brightness       fényerő (csak ha FT_BRIGHTNESS_ENABLED=1)
-      └─ /tiles/<térkép>/z/x/y.png  térkép-proxy ► Esri / OSM / OpenTopoMap (lemez-cache, térképenként)
+      ├─ /                     UI (embedded HTML/JS/CSS + Leaflet)
+      ├─ /api/aircraft.json    aircraft + trails (from memory)
+      ├─ /api/weather.json     weather, METAR, radar and satellite times (from memory)
+      ├─ /api/metar-stations   nearby reporting METAR stations (for the settings)
+      ├─ /api/details/<hex>    type, route ──► adsbdb.com        (disk cache)
+      ├─ /api/photo/<hex>.jpg  photo proxy ─► airport-data.com  (disk cache)
+      ├─ /api/settings         ⚙ settings (GET / POST / DELETE; saved to FT_SETTINGS_FILE)
+      ├─ /api/brightness       brightness (only with FT_BRIGHTNESS_ENABLED=1)
+      ├─ /sat/<product>/<time>/z/x/y  satellite tile proxy ► EUMETSAT (disk cache)
+      └─ /tiles/<map>/z/x/y.png       map tile proxy ► Esri / OSM / OpenTopoMap (disk cache, per map)
 ```
 
-## Gyors indítás
+## Quick start
 
-Go 1.22 vagy újabb kell hozzá (`brew install go`).
+You need Go 1.22 or newer (`brew install go`).
 
 ```bash
-./scripts/fetch-vendor.sh      # Leaflet letöltése (a repóban már benne van; frissítéshez)
-go vet ./... && go test ./...  # tesztek (hálózat nélkül, mock szerverekkel)
-cp .env.example .env           # a középpontot itt vagy indulás után a ⚙ menüben adhatod meg
+./scripts/fetch-vendor.sh      # download Leaflet (already in the repo; for updates)
+go vet ./... && go test ./...  # tests (offline, with mock servers)
+cp .env.example .env           # set the centre here, or in the ⚙ menu after start
 ./scripts/dev.sh               # = go run . serve
 ```
 
-Nyisd meg: <http://127.0.0.1:8000/>.
+Then open <http://127.0.0.1:8000/>.
 
-A frontend fájljai fordításkor kerülnek a binárisba, ezért ha az `app.js`-t vagy a CSS-t módosítod, a szervert újra kell indítani.
+The frontend files are embedded at build time. Restart the server after you change `app.js`, `i18n.js` or the CSS.
 
-### Fordítás más eszközre
+### Building for another device
 
 ```bash
-./scripts/build.sh                                      # a saját gépre → dist/airspace
-GOOS=linux GOARCH=arm64 ./scripts/build.sh              # pl. Raspberry Pi 4/5
-GOOS=linux GOARCH=amd64 GOAMD64=v1 ./scripts/build.sh   # régi x86 tablet (Atom, nincs AVX)
+./scripts/build.sh                                      # for this machine → dist/airspace
+GOOS=linux GOARCH=arm64 ./scripts/build.sh              # e.g. Raspberry Pi 4/5
+GOOS=linux GOARCH=amd64 GOAMD64=v1 ./scripts/build.sh   # old x86 tablet (Atom, no AVX)
 ```
 
-Futtatás:
+To run it:
 
 ```bash
-airspace -config /útvonal/airspace.env serve   # vagy: FT_CONFIG_FILE=… airspace serve
-airspace seed-tiles -max-zoom 11               # a környék térképének előtöltése (offline működéshez)
-airspace seed-tiles -layer satellite           # egy másik térkép előtöltése (a felirat-rétegével együtt)
+airspace -config /path/to/airspace.env serve   # or: FT_CONFIG_FILE=… airspace serve
+airspace seed-tiles -max-zoom 11               # pre-download the map of the area (for offline use)
+airspace seed-tiles -layer satellite           # pre-download another map (with its label layer)
 airspace version
 ```
 
-Ha nincs `-config` kapcsoló és `FT_CONFIG_FILE` sem, a munkakönyvtár `.env` fájlját olvassa (ha van). A környezeti változók mindig felülírják a fájl értékeit.
+Without `-config` or `FT_CONFIG_FILE`, the binary reads `.env` from the working directory, if one exists. Environment variables always override values from the file.
 
-## Beállítások
+## Settings
 
-**A figyelt terület közepének nincs alapértéke.** Megadható a `.env`-ben (`FT_CENTER_LAT`, `FT_CENTER_LON`), vagy ha ott üres, a felület induláskor a ⚙ Beállítások ablakával kéri be. Addig a szerver nem kér le adatot.
+**The centre of the watched area has no default.** Set it in `.env` (`FT_CENTER_LAT`, `FT_CENTER_LON`). If it is empty there, the UI opens the ⚙ Settings dialog at start and asks for it. Until then the server fetches no data.
 
-### ⚙ Beállítások menü
+### ⚙ Settings menu
 
-A térkép bal felső sarkában lévő ⚙ gombbal a felületről is állítható.
+The ⚙ button in the top-left corner of the map opens the settings.
 
-**Ezen az eszközön** (a böngésző jegyzi meg, azonnal érvényes, újratöltés nélkül):
+#### Appearance
 
-- az **elrendezés**:
-  - *Oldalpanel*: óra, időjárás, a kiemelt gép adatlapja és a közeli gépek listája a térkép mellett. A térkép panel felőli szélén lévő nyíllal a panel bezárható (bezárva a nyíl megfordul). Ilyenkor a térkép teljes szélességű, a gépváltás, az óra és a részletek betöltése szünetel. Egy gépre koppintva a panel újra kinyílik, és azt a gépet mutatja.
-  - *Kompakt*: csak a térkép, kis képernyőre. A kiemelt gép mellett szövegbuborék mutatja az üzemeltetőt, a típust, honnan–hová tart, a magasságot és a sebességet. A gépváltás itt is megy, a buborékra koppintva rögzíthető.
-- a **térkép** (lásd lent),
-- a **Lite mód** gyenge eszközre (például régi tabletre). Bekapcsolva:
-  - a térkép rögzítetten a legkönnyebb („Sötét, feliratok nélkül”: egyetlen réteg, szűrő és felirat-réteg nélkül), a radar színszűrő nélkül jelenik meg;
-  - nincs animáció: a gépváltás, a buborék, a panel be- és kicsúszása és a helikopterrotor is áll, a folyamatosan fogyó csík rejtve;
-  - a gépek nem 15-ször rajzolódnak újra másodpercenként, hanem csak annyiszor, hogy a leggyorsabb látható gép kb. 1 képpontot lépjen (szokásos nagyításon 1–2-szer), térképmozgatáskor és új adatnál azonnal;
-  - ritkább frissítés: a gépek 10, az időjárás 5 percenként, az óra és az állapotsor 5 másodpercenként frissül.
+The browser remembers these settings, so each device can differ.
 
-  A váltáskor az oldal újratölt. Normál módban a rajzolás 15 kép/s, de a böngésző csak akkor ébred, amikor rajzolni kell.
+- **Layout**:
+  - *Side panel* shows the clock, weather, the highlighted aircraft's card and the list of nearby aircraft next to the map.
+    - The arrow on the panel-side edge of the map closes the panel; when it is closed, the arrow flips.
+    - While the panel is closed, the map uses the full width, and rotation, the clock and detail loading pause.
+    - Tapping an aircraft opens the panel again on that aircraft.
+  - *Compact* shows only the map, for small screens. A speech bubble next to the highlighted aircraft shows:
+    - the operator and the type;
+    - where it comes from and where it is going;
+    - its altitude and speed.
 
-**Minden eszközön** (a szerveren tárolódik):
+    Rotation still runs; tap the bubble to pin the aircraft.
+- **Map** (see below).
+- **Language**: English (default), German or Hungarian.
+- **Units**:
 
-- a figyelt terület **középpontja** (beírva, egyben bemásolva, például `47.4979, 19.0402`, a térkép aktuális közepéből, vagy a böngésző helymeghatározásából; ez utóbbi csak `localhost`-on vagy HTTPS-en működik),
-- a **sugár**, a **METAR állomás**,
-- a kiemelt gép **váltási ideje**,
-- az **esőradar** be- és kikapcsolása. A radarcsíkok csak ott látszanak, ahol éppen esik.
+  | | Altitude | Speed, wind | Vertical | Distance | Temperature | Pressure | Visibility |
+  |---|---|---|---|---|---|---|---|
+  | Metric (default) | m | km/h | m/s | km | °C | hPa | m / km |
+  | Imperial | ft | mph | ft/min | mi | °F | inHg | mi |
+  | Aviation | ft | kt | ft/min | NM | °C | hPa | m / km |
 
-A mentett értékek a szerveren tárolódnak (`FT_SETTINGS_FILE`, alapból `data/settings.json`), és felülírják a `.env` értékeit; újraindítás után is megmaradnak. Mentés után minden megnyitott felület (például a tablet is) magától újratöltődik az új beállításokkal. A **Visszaállítás (.env)** gomb törli a mentett fájlt.
+  The units apply everywhere: aircraft data, the list, the bubble, the range rings, the weather, the METAR, and the radius in the settings.
+- **Lite mode** is for weak devices such as old tablets. When it is on:
+  - The map is fixed to the lightest one, "Dark, no labels": a single layer with no filter and no label layer. The radar has no colour filter.
+  - Nothing animates: the aircraft swap, the bubble, the panel slide and the helicopter rotor all stand still, and the countdown bar is hidden.
+  - Aircraft are not redrawn 15 times per second. They are redrawn only often enough for the fastest visible aircraft to move about 1 pixel per frame, which is 1–2 times per second at normal zoom. They are redrawn at once when you move the map or new data arrives.
+  - Updates are less frequent: aircraft every 10 s, weather every 5 min, and the clock and status line every 5 s.
 
-Nyilvános helyen lévő kijelzőn az `FT_SETTINGS_EDITABLE=0` elrejti a szerveren tárolt beállításokat (az elrendezés és a térkép továbbra is választható), és a szerver is elutasítja a módosítást.
+Changing the language, units or lite mode reloads the page. In normal mode, aircraft are drawn at 15 fps, and the browser wakes only when there is something to draw.
 
-### Gépikonok
+#### Area, weather and rotation
 
-Az ikon a gép fajtáját mutatja: utasszállító, nagy (széles törzsű) gép, kisgép, helikopter (forgó rotorral), vitorlázó, ballon, drón és földi jármű. A fajta az ADS-B kategóriából jön, ha az hiányzik, a típuskódból. A szín a magasságot jelzi.
+These settings are stored on the server, so they apply to every open UI.
 
-| Változó | Alapérték | Leírás |
+- The **centre** of the area. You can:
+  - type it, or paste both coordinates at once, e.g. `47.4979, 19.0402`;
+  - take it from the current map centre;
+  - take it from the browser's location. This only works on `localhost` or HTTPS.
+- The **radius**, in the chosen distance unit.
+- The **METAR station** (see below).
+- The **rotation interval** of the highlighted aircraft.
+- The **rain radar** on or off. Radar returns only show where it is raining.
+- The **cloud layer** on or off (see "Satellite images" below).
+
+The server saves these values to `FT_SETTINGS_FILE` (default `data/settings.json`). They override `.env` and survive restarts. After a save, every open UI (the tablet, for example) reloads itself with the new settings. The **Reset (.env)** button deletes the saved file.
+
+On a display in a public place, `FT_SETTINGS_EDITABLE=0` hides the server-side settings, and the server also refuses changes. The appearance settings remain available.
+
+### METAR
+
+METAR is the standard weather report of an airport, usually issued every 30 or 60 minutes. It covers wind, visibility, cloud base, temperature and pressure. It is a real measurement at the airport, unlike the model weather shown above it.
+
+The panel shows:
+
+- the station and the time of the report;
+- a short summary in the UI language and units, e.g. "wind variable 2 km/h · visibility 10 km+ · clear sky · 1 °C (dew point −5 °C) · 1032 hPa";
+- the raw report in small print below.
+
+The coloured tag is the flight category (VFR, MVFR, IFR, LIFR); hover over it for an explanation.
+
+In the ⚙ menu you choose the station from a list:
+
+- **Automatic**: the reporting station nearest to the centre of the area. It follows the centre when you change the location.
+- One of the nearby reporting stations, with name and distance. The list refreshes when you set the centre.
+- Any ICAO code.
+- No METAR.
+
+### Aircraft icons
+
+The icon shows the kind of aircraft:
+
+- airliner, or a large wide-body aircraft;
+- light aircraft;
+- helicopter (with a spinning rotor);
+- glider, balloon or drone;
+- ground vehicle.
+
+The kind comes from the ADS-B category. If the category is missing, it comes from the type code. The colour shows the altitude.
+
+### Environment variables
+
+| Variable | Default | Description |
 |---|---|---|
-| `FT_CENTER_LAT`, `FT_CENTER_LON` | nincs | A figyelt terület közepe (tizedesfok, ponttal). Üresen a ⚙ menüben kell megadni |
-| `FT_LISTEN` | `127.0.0.1:8000` | Hol figyeljen. `0.0.0.0:8000` = a helyi hálózat más eszközeiről is elérhető |
-| `FT_RADIUS_KM` | 75 | Sugár km-ben (max. kb. 460) |
-| `FT_MAP_ZOOM` | automatikus | Alap nagyítás (0,5-ös lépés is lehet). Üresen vagy 0-val a figyelt kör kitölti a térképet, bármekkora a képernyő |
-| `FT_METAR_STATION` | üres (ki) | ICAO kód, pl. `LHBP`, `LOWW` |
-| `FT_IDLE_RECENTER_SECONDS` | 90 | Ennyi mp tétlenség után visszaáll az alapnézetre (0 = soha) |
-| `FT_ADSB_URL` | adsb.fi | `{lat}`, `{lon}`, `{dist}` helyettesítőkkel; saját readsb/tar1090 `aircraft.json` is lehet |
-| `FT_AIRCRAFT_POLL_SECONDS` | 5 | Repülőadat lekérési gyakorisága |
-| `FT_TRAIL_POINTS` | 48 | Nyomvonal hossza (pontok) |
-| `FT_LIST_SIZE` | 0 | Hány gép legyen a listában; 0 = mind (a lista görgethető) |
-| `FT_ROTATE_SECONDS` | 15 | Ennyi mp-enként vált a kiemelt gép (3–600) |
-| `FT_HOLD_SECONDS` | 45 | Koppintás után ennyi mp-ig marad a kiválasztott gépen |
-| `FT_ROTATE_SKIP_GROUND` | 1 | A földön álló gépeket kihagyja a váltásból |
-| `FT_LOOKUP_ENABLED` | 1 | Típus, fotó, útvonal lekérése (adsbdb.com) |
-| `FT_RADAR_ENABLED` | 1 | RainViewer radar alapértéke (a ⚙ menüben átállítható); 0 = nem kéri le |
-| `FT_WEATHER_POLL_SECONDS` | 600 | Időjárás frissítése |
-| `FT_MAP_LAYERS` | mind | A felületen kínált térképek, vesszővel, ebben a sorrendben (lásd lent) |
-| `FT_MAP_DEFAULT` | a lista első eleme (`dark`) | Az alapértelmezett térkép |
-| `FT_TILE_URL` | üres | Saját térképforrás (`{z}`, `{x}`, `{y}`); `custom` néven a lista elejére kerül, és ez lesz az alapértelmezett |
-| `FT_TILE_NAME`, `FT_TILE_ATTRIBUTION` | | A saját térkép neve és forrásmegjelölése |
-| `FT_TILE_FILTER` | üres | `darken` = a saját (világos) térképet a felület sötétítve mutatja |
-| `FT_TILE_NO_SEED` | 0 | 1 = a saját térképet a `seed-tiles` nem töltheti elő |
-| `FT_TILE_MAX_ZOOM` | 13 | Max. nagyítás |
-| `FT_TILE_CACHE_DIR` | `data/tiles` | Térkép-cache |
-| `FT_CACHE_DIR` | `data/cache` | Gép-, útvonal- és fotó-cache |
-| `FT_SETTINGS_FILE` | `data/settings.json` | A ⚙ menüben mentett beállítások helye |
-| `FT_SETTINGS_EDITABLE` | 1 | 0 = a szerveren tárolt beállítások a felületről nem módosíthatók (a ⚙ menüben csak az eszköz-beállítások maradnak) |
-| `FT_BRIGHTNESS_ENABLED` | 0 | Fényerő-állítás a felületről (☀ gomb). Csak Linuxon van értelme, ha a szerver ugyanazon a gépen fut, amelyiknek a kijelzőjét vezérli (`/sys/class/backlight`, írási joggal) |
-| `FT_BACKLIGHT_DIR` | `/sys/class/backlight` | A háttérvilágítás vezérlőjének helye |
-| `FT_MIN_BRIGHTNESS` | 5 | Ennél sötétebbre nem engedi a felület |
-| `FT_ADSBDB_URL`, `FT_OPENMETEO_URL`, `FT_METAR_URL`, `FT_RAINVIEWER_URL` | a nyilvános címek | Haladó: saját példány vagy teszt mock |
+| `FT_CENTER_LAT`, `FT_CENTER_LON` | none | Centre of the area (decimal degrees, with a dot). If empty, set it in the ⚙ menu |
+| `FT_LISTEN` | `127.0.0.1:8000` | Listen address. `0.0.0.0:8000` makes it reachable from other devices on the local network |
+| `FT_RADIUS_KM` | 75 | Radius in km (max. about 460) |
+| `FT_MAP_ZOOM` | automatic | Default zoom (steps of 0.5 are allowed). Empty or 0: the circle fills the map on any screen size |
+| `FT_METAR_STATION` | `AUTO` | `AUTO` = the nearest reporting station, or an ICAO code (e.g. `EGLL`, `LOWW`), `NONE` = no METAR |
+| `FT_IDLE_RECENTER_SECONDS` | 90 | Return to the default view after this many seconds of inactivity (0 = never) |
+| `FT_ADSB_URL` | adsb.fi | With `{lat}`, `{lon}`, `{dist}` placeholders; can also be your own readsb/tar1090 `aircraft.json` |
+| `FT_AIRCRAFT_POLL_SECONDS` | 5 | How often aircraft data is fetched |
+| `FT_TRAIL_POINTS` | 48 | Trail length (points) |
+| `FT_LIST_SIZE` | 0 | How many aircraft to list; 0 = all (the list scrolls) |
+| `FT_ROTATE_SECONDS` | 15 | Seconds between highlighted-aircraft changes (3–600) |
+| `FT_HOLD_SECONDS` | 45 | After a tap, stay on the chosen aircraft this long |
+| `FT_ROTATE_SKIP_GROUND` | 1 | Skip aircraft on the ground when rotating |
+| `FT_LOOKUP_ENABLED` | 1 | Look up type, photo and route (adsbdb.com) |
+| `FT_RADAR_ENABLED` | 1 | Default for the RainViewer radar (changeable in the ⚙ menu); 0 = not fetched |
+| `FT_CLOUDS_ENABLED` | 0 | Default for the cloud layer (changeable in the ⚙ menu) |
+| `FT_SATELLITE_ENABLED` | 1 | EUMETSAT satellite images; 0 = no cloud layer and no live satellite map, and the server does not fetch them |
+| `FT_WEATHER_POLL_SECONDS` | 600 | Weather refresh interval |
+| `FT_MAP_LAYERS` | all | Maps offered in the UI, comma-separated, in this order (see below) |
+| `FT_MAP_DEFAULT` | the first in the list (`dark`) | The default map |
+| `FT_TILE_URL` | empty | Your own tile source (`{z}`, `{x}`, `{y}`); added first as `custom` and becomes the default |
+| `FT_TILE_NAME`, `FT_TILE_ATTRIBUTION` | | Name and attribution of your own map |
+| `FT_TILE_FILTER` | empty | `darken` = show your own (light) map darkened |
+| `FT_TILE_NO_SEED` | 0 | 1 = `seed-tiles` may not pre-download your own map |
+| `FT_TILE_MAX_ZOOM` | 13 | Maximum zoom |
+| `FT_TILE_CACHE_DIR` | `data/tiles` | Map tile cache |
+| `FT_CACHE_DIR` | `data/cache` | Aircraft, route and photo cache |
+| `FT_SETTINGS_FILE` | `data/settings.json` | Where the settings saved in the ⚙ menu go |
+| `FT_SETTINGS_EDITABLE` | 1 | 0 = the server-side settings cannot be changed from the UI (only the appearance settings stay in the ⚙ menu) |
+| `FT_BRIGHTNESS_ENABLED` | 0 | Brightness control in the UI (☀ button). Only useful on Linux when the server runs on the machine whose display it controls (`/sys/class/backlight`, with write access) |
+| `FT_BACKLIGHT_DIR` | `/sys/class/backlight` | Location of the backlight controller |
+| `FT_MIN_BRIGHTNESS` | 5 | The UI does not go darker than this |
+| `FT_ADSBDB_URL`, `FT_OPENMETEO_URL`, `FT_METAR_URL`, `FT_RAINVIEWER_URL` | the public URLs | Advanced: your own instance or a test mock |
 
-## Térképek
+## Satellite images (EUMETSAT)
 
-A ⚙ Beállításokban lehet váltani. A választást a böngésző megjegyzi, így eszközönként más térkép is lehet; új eszközön az `FT_MAP_DEFAULT` az alapértelmezett.
+The images come from the new European weather satellite (MTG) through EUMETSAT's public service, with no API key. There is a new image every 10 minutes, about 30 minutes behind real time, at a resolution of about 1–2 km.
 
-| Azonosító | Név | Forrás | Feliratok | Előtölthető |
+Every 5 minutes the server checks for a newer image, then downloads and caches the tiles in `FT_TILE_CACHE_DIR/sat-*`. Only the last two times are kept. The browser always gets the tiles from the local server.
+
+- **Cloud layer** (⚙ → Clouds):
+  - The server turns the infrared image into translucent white clouds. They sit above any map and below the rain radar.
+  - It works day and night.
+  - It shows high, thick cloud (fronts, thunderstorms) well, but hardly shows low fog and stratus, which are almost as warm as the ground.
+- **Live satellite** map:
+  - A true-colour image (GeoColour). In daytime it shows every cloud, fog included.
+  - It gets blurry when you zoom in far.
+
+Lite mode shows neither.
+
+## Maps
+
+Switch maps in ⚙ Settings. The browser remembers the choice, so each device can use a different map. A new device starts with `FT_MAP_DEFAULT`.
+
+| ID | Name | Source | Labels | Pre-downloadable |
 |---|---|---|---|---|
-| `dark` | Sötét | Esri World Dark Gray | Esri Dark Gray Reference | igen |
-| `dark-plain` | Sötét, feliratok nélkül | Esri World Dark Gray | – | igen |
-| `satellite` | Műhold | Esri World Imagery | Esri Boundaries and Places | igen |
-| `osm-dark` | OpenStreetMap, sötétítve | OSM + CSS szűrő | (a térképen) | **nem** |
-| `topo` | Domborzat | OpenTopoMap | (a térképen) | **nem** |
-| `esri-topo` | Esri topo | Esri World Topo Map | (a térképen) | igen |
-| `osm` | OpenStreetMap | OSM | (a térképen) | **nem** |
-| `light` | Világos | Esri World Light Gray | Esri Light Gray Reference | igen |
+| `dark` | Dark | Esri World Dark Gray | Esri Dark Gray Reference | yes |
+| `dark-plain` | Dark, no labels | Esri World Dark Gray | – | yes |
+| `satellite` | Satellite | Esri World Imagery | Esri Boundaries and Places | yes |
+| `live-sat` | Live satellite (EUMETSAT) | EUMETSAT MTG GeoColour, refreshed every 10 minutes | Esri Boundaries and Places | **no** |
+| `osm-dark` | OpenStreetMap, darkened | OSM + CSS filter | (in the map) | **no** |
+| `topo` | Topographic | OpenTopoMap | (in the map) | **no** |
+| `esri-topo` | Esri topographic | Esri World Topo Map | (in the map) | yes |
+| `osm` | OpenStreetMap | OSM | (in the map) | **no** |
+| `light` | Light | Esri World Light Gray | Esri Light Gray Reference | yes |
 
-A felirat-réteg külön átlátszó csempe a térkép és a repülők között, így a településnevek a radar fölött is olvashatók.
+The label layer is a separate transparent tile layer between the map and the aircraft, so place names stay readable above the radar.
 
-> Az OpenStreetMap és az OpenTopoMap önkéntesen üzemeltetett szerverek: normál böngészést engednek, de a tömeges előtöltést tiltják, ezért ezeknél a `seed-tiles` hibát ad.
+> OpenStreetMap and OpenTopoMap are run by volunteers. They allow normal browsing but forbid bulk downloads, so `seed-tiles` refuses them.
 
-## Adatforrások
+## Data sources
 
-| Forrás | Mire | Kulcs | Megjegyzés |
+| Source | For | Key | Notes |
 |---|---|---|---|
-| adsb.fi opendata | repülők | nem kell | max. 250 NM |
-| adsb.lol | repülők (tartalék) | nem kell | ugyanilyen formátum |
-| Open-Meteo | időjárás | nem kell | |
-| aviationweather.gov | METAR | nem kell | |
-| RainViewer | esőradar | nem kell | free tier: max. zoom 7, attribúció kötelező |
-| Esri (ArcGIS Online) | térképek, feliratok | nem kell | attribúcióval; a CARTO basemaps 2026 óta API-kulcsot kér |
-| OpenStreetMap, OpenTopoMap | térképek | nem kell | attribúcióval; tömeges letöltés tilos |
-| adsbdb.com | típus, lajstrom, útvonal, fotó-URL | nem kell | |
-| airport-data.com | fotó | nem kell | a felületen „Fotó: airport-data.com” felirat jelenik meg |
+| adsb.fi opendata | aircraft | not needed | max. 250 NM |
+| adsb.lol | aircraft (fallback) | not needed | same format |
+| Open-Meteo | weather | not needed | |
+| aviationweather.gov | METAR | not needed | |
+| RainViewer | rain radar | not needed | free tier: max. zoom 7, attribution required |
+| EUMETSAT EUMETView | cloud layer, live satellite | not needed | no fee or access restriction, with "© EUMETSAT" attribution |
+| Esri (ArcGIS Online) | maps, labels | not needed | with attribution; CARTO basemaps require an API key since 2026 |
+| OpenStreetMap, OpenTopoMap | maps | not needed | with attribution; bulk download forbidden |
+| adsbdb.com | type, registration, route, photo URL | not needed | |
+| airport-data.com | photo | not needed | the UI shows "Photo: airport-data.com" |
 
-> Az útvonal (honnan–hová) **nem a géptől jön**: egy közösségi adatbázis rendeli hozzá a hívójelhez. Menetrendszerű járatoknál általában jó, de lehet elavult vagy hiányzó.
+> The route (origin and destination) **does not come from the aircraft**. A community database assigns it to the callsign. For scheduled flights it is usually right, but it can be stale or missing.
 
-## Fájlok
+## Translations
+
+All UI text is in `web/static/i18n.js`, one dictionary per language (`en`, `de`, `hu`). A key missing from a language falls back to English. To add a language:
+
+1. Add a dictionary to `i18n.js`.
+2. Add its locale to `LANGS` at the top of `app.js`.
+
+Server log messages are in Hungarian.
+
+## Files
 
 ```
-main.go          belépési pont: serve | seed-tiles | version, -config kapcsoló
-config.go        beállítások (környezeti változók + env fájl)
-settings.go      a felületről módosítható beállítások (középpont, sugár, METAR, váltás, radar) és mentésük
-geo.go           távolság, csempe-koordináták
-httpclient.go    HTTP kliens User-Agenttel, rövid hibaüzenetek
-store.go         atomikus fájlírás
-adsb.go          ADS-B lekérés, normalizálás, nyomvonal
+main.go          entry point: serve | seed-tiles | version, -config flag
+config.go        configuration (environment variables + env file)
+settings.go      settings editable from the UI (centre, radius, METAR, rotation, radar, clouds) and their storage
+metar.go         METAR: fetching, decoding, nearest station (AUTO), list of nearby stations
+geo.go           distance, tile coordinates
+httpclient.go    HTTP client with User-Agent, error codes
+store.go         atomic file writes
+adsb.go          ADS-B fetching, normalisation, trails
 weather.go       Open-Meteo, METAR, RainViewer
-lookup.go        adsbdb: típus, útvonal, fotó + cache
-layers.go        beépített térképek, FT_MAP_LAYERS / FT_TILE_URL feldolgozása
-tiles.go         térképcsempe-proxy rétegenként + seed
-brightness.go    háttérvilágítás (opcionális)
-app.go           HTTP útvonalak, sablon, beágyazott fájlok
-airspace_test.go tesztek
-web/             felület (index.html, app.css, app.js, Leaflet)
+satellite.go     EUMETSAT satellite images: latest time, tile proxy, infrared → translucent clouds
+lookup.go        adsbdb: type, route, photo + cache
+layers.go        built-in maps, FT_MAP_LAYERS / FT_TILE_URL parsing
+tiles.go         map tile proxy per layer + seeding
+brightness.go    backlight (optional)
+app.go           HTTP routes, template, embedded files
+airspace_test.go tests
+web/             UI (index.html, app.css, app.js, i18n.js = translations, Leaflet)
 scripts/         build.sh, dev.sh, fetch-vendor.sh
 ```
 
-A frontend (`web/static/app.js`) a backend JSON-formátumára épül: ha egy API-mezőt átnevezel, mindkét oldalon módosítani kell.
+The frontend (`web/static/app.js`) depends on the backend's JSON format. If you rename an API field, change both sides.

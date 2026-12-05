@@ -64,8 +64,10 @@ func serve(cfg *Config, client *http.Client) {
 	weather := NewWeatherPoller(cfg, client)
 	go aircraft.Run(ctx)
 	go weather.Run(ctx)
+	sat := NewSatellite(cfg, client)
+	go sat.Run(ctx)
 
-	app, err := NewApp(cfg, aircraft, weather, NewLookup(cfg, client), NewTiles(cfg, client))
+	app, err := NewApp(cfg, aircraft, weather, NewLookup(cfg, client), NewTiles(cfg, client), sat)
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -60,6 +60,22 @@ func getJSON(client *http.Client, u string, out any) error {
 }
 
 // shortError – rövid, kijelzőre való hibaüzenet (a részletek a naplóba mennek).
+// errorCode – a hiba fajtája a felületnek (az a saját nyelvén írja ki): timeout, offline, http, bad_response.
+func errorCode(err error) string {
+	var se *httpStatusError
+	var ne net.Error
+	var ue *url.Error
+	switch {
+	case errors.As(err, &se):
+		return "http"
+	case errors.As(err, &ne) && ne.Timeout():
+		return "timeout"
+	case errors.As(err, &ue):
+		return "offline"
+	}
+	return "bad_response"
+}
+
 func shortError(err error) string {
 	var se *httpStatusError
 	if errors.As(err, &se) {

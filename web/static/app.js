@@ -6,13 +6,63 @@
   // Nincs alapértelmezett helyszín: ha a szerveren sincs beállítva, a felület a beállításokkal indul.
   const CENTER = cfg.has_center ? L.latLng(cfg.center_lat, cfg.center_lon) : null;
 
-  // Az ADS-B adatok repülős egységekben jönnek (ft, kt, ft/min, NM) – a kijelzés metrikus.
+  // ---------- eszközönkénti beállítások (localStorage)
+  const LAYER_KEY = "airspace.layer";
+  const LAYOUT_KEY = "airspace.layout";
+  const PANEL_KEY = "airspace.panel";
+  const LITE_KEY = "airspace.lite";
+  const LANG_KEY = "airspace.lang";
+  const UNITS_KEY = "airspace.units";
+
+  function loadPref(key) {
+    try { return localStorage.getItem(key); } catch (e) { return null; }
+  }
+  function savePref(key, value) {
+    try { localStorage.setItem(key, value); } catch (e) { /* privát mód: nem baj */ }
+  }
+
+  // ---------- nyelv: a szövegek az i18n.js-ben; ami egy nyelvből hiányzik, angolul jelenik meg
+  const LANGS = { en: "en-GB", de: "de-DE", hu: "hu-HU" };
+  const I18N = window.I18N || { en: {} };
+  const lang = LANGS[loadPref(LANG_KEY)] ? loadPref(LANG_KEY) : "en";
+  const LOCALE = LANGS[lang];
+  const DICT = Object.assign({}, I18N.en, I18N[lang]);
+  DICT.wx = Object.assign({}, I18N.en.wx, I18N[lang] && I18N[lang].wx);
+
+  function t(key, params) {
+    let s = DICT[key];
+    if (s == null) return key;
+    if (params) s = s.replace(/\{(\w+)\}/g, (m, k) => (params[k] != null ? params[k] : m));
+    return s;
+  }
+
+  // Statikus szövegek a HTML-ben: data-i18n (szöveg), -placeholder, -title, -aria (aria-label).
+  function applyI18n(root) {
+    const r = root || document;
+    r.querySelectorAll("[data-i18n]").forEach((e) => { e.textContent = t(e.dataset.i18n); });
+    r.querySelectorAll("[data-i18n-placeholder]").forEach((e) => { e.placeholder = t(e.dataset.i18nPlaceholder); });
+    r.querySelectorAll("[data-i18n-title]").forEach((e) => { e.title = t(e.dataset.i18nTitle); });
+    r.querySelectorAll("[data-i18n-aria]").forEach((e) => { e.setAttribute("aria-label", t(e.dataset.i18nAria)); });
+    document.documentElement.lang = lang;
+    document.title = t("title");
+  }
+  applyI18n();
+
+  // ---------- mértékegységek. Az ADS-B adatok repülős egységekben jönnek (ft, kt, ft/min, NM),
+  // az Open-Meteo metrikusban (°C, km/h, hPa); a kijelzés a választott rendszer szerint.
   const FT_TO_M = 0.3048;
-  const KT_TO_KMH = 1.852;
   const KT_TO_MS = 0.514444;
-  const FPM_TO_MS = 0.00508;
   const NM_TO_KM = 1.852;
   const M_PER_DEG = 111320;
+  const UNIT_SYSTEMS = {
+    metric: { alt: "m", speed: "km/h", vrate: "m/s", dist: "km", temp: "°C", press: "hPa", vis: "km" },
+    imperial: { alt: "ft", speed: "mph", vrate: "ft/min", dist: "mi", temp: "°F", press: "inHg", vis: "mi" },
+    aviation: { alt: "ft", speed: "kt", vrate: "ft/min", dist: "NM", temp: "°C", press: "hPa", vis: "km" },
+  };
+  const unitsName = UNIT_SYSTEMS[loadPref(UNITS_KEY)] ? loadPref(UNITS_KEY) : "metric";
+  const U = UNIT_SYSTEMS[unitsName];
+  const KT_PER = { "km/h": 1 / 1.852, mph: 1 / 1.150779, kt: 1 };          // 1 egység hány csomó
+  const KM_PER = { km: 1, mi: 1.609344, NM: 1.852 };                       // 1 egység hány km
 
   const MAX_EXTRAPOLATE_S = 30;   // ennél régebbi pozíciót nem görgetünk tovább
   const BLEND_MS = 1500;          // új adatnál ennyi idő alatt simul át a pozíció
@@ -26,8 +76,9 @@
   // ---------- segédfüggvények
   const $ = (id) => document.getElementById(id);
   const isNum = (v) => typeof v === "number" && Number.isFinite(v);
-  const nf0 = new Intl.NumberFormat("hu-HU", { maximumFractionDigits: 0 });
-  const nf1 = new Intl.NumberFormat("hu-HU", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const nf0 = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 0 });
+  const nf1 = new Intl.NumberFormat(LOCALE, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const nf2 = new Intl.NumberFormat(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -38,13 +89,36 @@
 
   const label = (a) => a.callsign || a.reg || a.hex.toUpperCase();
 
-  function fmtAlt(a) {
-    if (a.ground) return "földön";
-    if (!isNum(a.alt)) return "–";
-    return nf0.format(Math.round((a.alt * FT_TO_M) / 10) * 10) + " m";
+  // Magasság lábban → a választott egységben (méterben tízesre, lábban huszonötösre kerekítve).
+  function altText(ft) {
+    if (U.alt === "m") return nf0.format(Math.round((ft * FT_TO_M) / 10) * 10) + " m";
+    return nf0.format(Math.round(ft / 25) * 25) + " ft";
   }
-  const fmtSpeed = (a) => (isNum(a.gs) ? nf0.format(Math.round(a.gs * KT_TO_KMH)) + " km/h" : "–");
-  const fmtDist = (a) => nf1.format(a.dist_nm * NM_TO_KM) + " km";
+  function fmtAlt(a) {
+    if (a.ground) return t("on_ground");
+    if (!isNum(a.alt)) return "–";
+    return altText(a.alt);
+  }
+  const speedVal = (kt) => Math.round(kt / KT_PER[U.speed]);
+  const speedText = (kt) => nf0.format(speedVal(kt)) + " " + U.speed;
+  const fmtSpeed = (a) => (isNum(a.gs) ? speedText(a.gs) : "–");
+  // Távolság km-ben → a választott egységben; 10 alatt egy tizedessel.
+  function distText(km, digits) {
+    const v = km / KM_PER[U.dist];
+    const d = digits != null ? digits : v < 10 ? 1 : 0;
+    return (d ? nf1 : nf0).format(v) + " " + U.dist;
+  }
+  const fmtDist = (a) => distText(a.dist_nm * NM_TO_KM, 1);
+  const tempText = (c) => (U.temp === "°F" ? Math.round(c * 9 / 5 + 32) : Math.round(c)) + " " + U.temp;
+  const pressText = (hpa) => (U.press === "inHg" ? nf2.format(hpa * 0.02953) : nf0.format(Math.round(hpa))) + " " + U.press;
+  function visText(m) {
+    if (U.vis === "mi") {
+      if (m >= 10000) return "6 mi+";
+      const mi = m / 1609.344;
+      return (mi < 3 ? nf1.format(mi) : nf0.format(mi)) + " mi";
+    }
+    return m >= 10000 ? "10 km+" : m >= 5000 ? `${Math.round(m / 1000)} km` : m >= 1000 ? `${nf1.format(m / 1000)} km` : `${m} m`;
+  }
 
   function typeText(a, ac) {
     if (ac && (ac.manufacturer || ac.type)) return [ac.manufacturer, ac.type].filter(Boolean).join(" ");
@@ -53,9 +127,13 @@
 
   function fmtVrate(v) {
     if (!isNum(v)) return "–";
-    const ms = v * FPM_TO_MS;
-    if (Math.abs(ms) < 0.5) return "vízszintes";
-    return (ms > 0 ? "↑ " : "↓ ") + nf1.format(Math.abs(ms)) + " m/s";
+    if (U.vrate === "m/s") {
+      const ms = v * 0.00508;
+      if (Math.abs(ms) < 0.5) return t("level");
+      return (ms > 0 ? "↑ " : "↓ ") + nf1.format(Math.abs(ms)) + " m/s";
+    }
+    if (Math.abs(v) < 100) return t("level");
+    return (v > 0 ? "↑ " : "↓ ") + nf0.format(Math.round(Math.abs(v) / 50) * 50) + " ft/min";
   }
 
   function altColor(a, alpha) {
@@ -67,27 +145,24 @@
     return `hsla(${hue.toFixed(0)},85%,58%,${al})`;
   }
 
-  const DIRS = ["É", "ÉÉK", "ÉK", "KÉK", "K", "KDK", "DK", "DDK", "D", "DDNy", "DNy", "NyDNy", "Ny", "NyÉNy", "ÉNy", "ÉÉNy"];
+  const DIRS = t("dirs");
   const dirText = (deg) => (isNum(deg) ? DIRS[Math.round(deg / 22.5) % 16] : "");
 
   function wmoText(code) {
     if (!isNum(code)) return "–";
-    if (code === 0) return "derült";
-    if (code === 1) return "többnyire derült";
-    if (code === 2) return "részben felhős";
-    if (code === 3) return "borult";
-    if (code === 45 || code === 48) return "köd";
-    if (code >= 51 && code <= 55) return "szitálás";
-    if (code === 56 || code === 57) return "ónos szitálás";
-    if (code >= 61 && code <= 65) return "eső";
-    if (code === 66 || code === 67) return "ónos eső";
-    if (code >= 71 && code <= 75) return "havazás";
-    if (code === 77) return "hószemcse";
-    if (code >= 80 && code <= 82) return "zápor";
-    if (code === 85 || code === 86) return "hózápor";
-    if (code === 95) return "zivatar";
-    if (code === 96 || code === 99) return "zivatar jégesővel";
-    return "kód " + code;
+    if (code >= 0 && code <= 3) return t("wmo_" + code);
+    if (code === 45 || code === 48) return t("wmo_fog");
+    if (code >= 51 && code <= 55) return t("wmo_drizzle");
+    if (code === 56 || code === 57) return t("wmo_fz_drizzle");
+    if (code >= 61 && code <= 65) return t("wmo_rain");
+    if (code === 66 || code === 67) return t("wmo_fz_rain");
+    if (code >= 71 && code <= 75) return t("wmo_snow");
+    if (code === 77) return t("wmo_snow_grains");
+    if (code >= 80 && code <= 82) return t("wmo_showers");
+    if (code === 85 || code === 86) return t("wmo_snow_showers");
+    if (code === 95) return t("wmo_ts");
+    if (code === 96 || code === 99) return t("wmo_ts_hail");
+    return t("wmo_code", { c: code });
   }
 
   async function getJSON(url, options) {
@@ -96,19 +171,7 @@
     return r.json();
   }
 
-  // ---------- elrendezés: eszközönként (localStorage) – oldalpanel (bezárható) vagy kompakt (buborék a gép mellett)
-  const LAYER_KEY = "airspace.layer";
-  const LAYOUT_KEY = "airspace.layout";
-  const PANEL_KEY = "airspace.panel";
-  const LITE_KEY = "airspace.lite";
-
-  function loadPref(key) {
-    try { return localStorage.getItem(key); } catch (e) { return null; }
-  }
-  function savePref(key, value) {
-    try { localStorage.setItem(key, value); } catch (e) { /* privát mód: nem baj */ }
-  }
-
+  // ---------- elrendezés: oldalpanel (bezárható) vagy kompakt (buborék a gép mellett)
   let layout = loadPref(LAYOUT_KEY) === "compact" ? "compact" : "panel";
   let panelOpen = loadPref(PANEL_KEY) !== "closed";
 
@@ -120,6 +183,7 @@
   const TICK_MS = lite ? 1000 : 250;       // gépváltás és visszaszámláló
   const UI_MS = lite ? 5000 : 1000;        // óra (csak perc) és állapotsor
   const LITE_LAYER = "dark-plain";        // egyetlen réteg, szűrő és felirat-réteg nélkül
+  let weatherReady = false; // a setLayer már induláskor hívhatja a kickWeathert: addig a rendes indulás intézi
   const showPanel = () => layout === "panel" && panelOpen;
   // Kell-e kiemelt gép (és vele váltás, részletek): bezárt panelnél nincs hol megmutatni.
   const focusActive = () => layout === "compact" || panelOpen;
@@ -161,10 +225,13 @@
   let baseLayer = null;
   let labelsLayer = null;
   let currentLayer = null;
+  let currentDef = null;
+  // Műholdképek legfrissebb időpontja (a szerver az időjárás-válaszban küldi): termék -> ISO időpont.
+  let satTimes = {};
 
   // Lite módban a választástól függetlenül a legkevesebb erőforrást igénylő térkép.
   function liteLayer() {
-    return layers.find((l) => l.id === LITE_LAYER) || layers.find((l) => !l.filter && !l.labels) || layers[0];
+    return layers.find((l) => l.id === LITE_LAYER) || layers.find((l) => !l.filter && !l.labels && !l.live) || layers[0];
   }
 
   function setLayer(id, remember) {
@@ -179,7 +246,10 @@
       attribution: def.attribution,
       className: def.filter ? "tiles-" + def.filter : "",
       zIndex: 1,
-    }).addTo(map);
+      time: def.live ? satTimes[def.live] || "" : "",
+    });
+    // Az élő műholdkép csak akkor kerül a térképre, ha már tudjuk a legfrissebb időpontot (különben 404-ek).
+    if (!def.live || satTimes[def.live]) baseLayer.addTo(map);
     labelsLayer = def.labels
       ? L.tileLayer(def.labels.url, {
         pane: "labels",
@@ -189,7 +259,45 @@
       }).addTo(map)
       : null;
     currentLayer = def.id;
+    currentDef = def;
     if (remember) savePref(LAYER_KEY, def.id);
+    if (def.live && !satTimes[def.live]) kickWeather(); // az időpont az időjárás-válaszban jön
+  }
+
+  // Időben változó réteg frissítése új időpontra: az új réteg betöltése után tűnik el a régi (nem villan üresre).
+  function swapTimeLayer(layer, time, makeNew) {
+    if (!time) return layer;
+    if (layer && layer.options.time === time) {
+      if (!map.hasLayer(layer)) layer.addTo(map);
+      return layer;
+    }
+    const next = makeNew(time).addTo(map);
+    if (layer && map.hasLayer(layer)) {
+      const old = layer;
+      next.once("load", () => map.removeLayer(old));
+      setTimeout(() => { if (map.hasLayer(old)) map.removeLayer(old); }, 20000);
+    }
+    return next;
+  }
+
+  function updateSatellite(times) {
+    satTimes = times || {};
+    if (currentDef && currentDef.live) {
+      const def = currentDef;
+      baseLayer = swapTimeLayer(baseLayer, satTimes[def.live], (time) => L.tileLayer(def.url, {
+        maxZoom: cfg.tile_max_zoom, maxNativeZoom: def.max_native_zoom, attribution: def.attribution, zIndex: 1, time,
+      }));
+    }
+    if (cloudsOn) {
+      cloudsLayer = swapTimeLayer(cloudsLayer, satTimes.clouds, (time) => L.tileLayer("/sat/clouds/{time}/{z}/{x}/{y}", {
+        time,
+        maxNativeZoom: 7,
+        maxZoom: cfg.tile_max_zoom,
+        zIndex: 4, // a radar (5) alatt: az eső fontosabb
+        opacity: 0.9,
+        attribution: '&copy; <a href="https://www.eumetsat.int/">EUMETSAT</a>',
+      }));
+    }
   }
 
   // Távolságkörök: sötét „glória” alatta, világos szaggatott vonal fölötte, így sötét és világos térképen
@@ -200,7 +308,6 @@
     map.getPane("rings").style.pointerEvents = "none";
     const halo = { color: "#000000", opacity: 0.22, weight: 3, fill: false, interactive: false };
     const dash = { color: "#ffffff", opacity: 0.55, weight: 1.2, fill: false, dashArray: "5 7", interactive: false };
-    const kmText = (km) => (Number.isInteger(km) ? nf0.format(km) : nf1.format(km)) + " km";
     [cfg.radius_km / 2, cfg.radius_km].forEach((km) => {
       L.circle(CENTER, Object.assign({ radius: km * 1000 }, halo)).addTo(map);
       L.circle(CENTER, Object.assign({ radius: km * 1000 }, dash)).addTo(map);
@@ -209,7 +316,7 @@
         pane: "rings",
         interactive: false,
         keyboard: false,
-        icon: L.divIcon({ className: "ring-label", html: `<span>${kmText(km)}</span>`, iconSize: null }),
+        icon: L.divIcon({ className: "ring-label", html: `<span>${distText(km)}</span>`, iconSize: null }),
       }).addTo(map);
     });
     L.circleMarker(CENTER, {
@@ -220,6 +327,9 @@
   // ---------- radar réteg (RainViewer, free tier: max zoom 7 → felskálázzuk). Be/ki a beállításokban.
   let radarLayer = null;
   let radarPath = null;
+  // Felhőréteg (EUMETSAT infravörös műholdkép, áttetsző fehér felhőkként). Lite módban kikapcsolva.
+  const cloudsOn = !!cfg.clouds_enabled && !lite;
+  let cloudsLayer = null;
 
   function updateRadar(radar) {
     if (!radar || !radar.host || !radar.path || radar.path === radarPath) return;
@@ -268,18 +378,18 @@
       L.DomEvent.disableClickPropagation(box);
       const gear = L.DomUtil.create("button", "ft-btn ft-icon", box);
       gear.textContent = "⚙";
-      gear.title = "Beállítások";
+      gear.title = t("settings");
       L.DomEvent.on(gear, "click", () => openSettings());
       if (cfg.brightness_enabled) { // csak ahol a backend vezérli a kijelzőt
         const bright = L.DomUtil.create("button", "ft-btn", box);
         bright.textContent = "☀";
-        bright.title = "Fényerő";
+        bright.title = t("brightness");
         L.DomEvent.on(bright, "click", openBrightness);
       }
       // A ⌂ a sor végén: ha megjelenik vagy eltűnik, a többi gomb nem ugrik el.
       homeBtn = L.DomUtil.create("button", "ft-btn hidden", box);
       homeBtn.textContent = "⌂";
-      homeBtn.title = "Vissza az alapnézetre";
+      homeBtn.title = t("home");
       L.DomEvent.on(homeBtn, "click", recenter);
       return box;
     },
@@ -289,8 +399,8 @@
 
   // Panel be/ki: fül a térkép panel felőli szélén. A nyíl kifelé mutat, bezárt panelnél megfordul.
   panelBtn = L.DomUtil.create("button", "panel-toggle", map.getContainer());
-  panelBtn.title = "Oldalpanel be/ki";
-  panelBtn.setAttribute("aria-label", "Oldalpanel be/ki");
+  panelBtn.title = t("panel_toggle");
+  panelBtn.setAttribute("aria-label", t("panel_toggle"));
   panelBtn.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   L.DomEvent.disableClickPropagation(panelBtn);
   L.DomEvent.on(panelBtn, "click", () => setPanelOpen(!panelOpen));
@@ -299,8 +409,8 @@
   setLayer(loadPref(LAYER_KEY) || cfg.default_layer, false);
 
   // ---------- beállítások (⚙)
-  // A figyelt terület, sugár, METAR, váltási idő és radar a szerveren tárolódik (minden eszközre érvényes);
-  // az elrendezés és a térkép eszközönként (localStorage).
+  // A figyelt terület, sugár, METAR, váltási idő, radar és felhők a szerveren tárolódnak (data/settings.json);
+  // a megjelenés (elrendezés, térkép, nyelv, mértékegység, lite) a böngészőben (localStorage).
   const settingsBox = $("settings");
   const sForm = $("settings-form");
   const sField = (id) => $("s-" + id);
@@ -339,43 +449,190 @@
   ["lat", "lon"].forEach((k) =>
     sField(k).addEventListener("paste", (e) => {
       const text = (e.clipboardData || window.clipboardData).getData("text");
-      if (applyPair(text)) e.preventDefault();
+      if (applyPair(text)) {
+        e.preventDefault();
+        loadMetarStations();
+      }
     })
   );
+
+  // A sugár a választott távolság-egységben szerkeszthető; a szerver km-ben tárolja (1–463 km).
+  const RADIUS_MIN_KM = 1;
+  const RADIUS_MAX_KM = 463;
+  const radiusShown = (km) => Math.round(km / KM_PER[U.dist]);
+  sField("radius-label").textContent = t("s_radius", { u: U.dist });
+  sField("radius").max = String(Math.floor(RADIUS_MAX_KM / KM_PER[U.dist]));
 
   function fillSettings(v) {
     sField("lat").value = v.has_center ? fmtCoord(v.center_lat) : "";
     sField("lon").value = v.has_center ? fmtCoord(v.center_lon) : "";
-    sField("radius").value = isNum(v.radius_km) ? Math.round(v.radius_km) : "";
-    sField("metar").value = v.metar_station || "";
+    sField("radius").value = isNum(v.radius_km) ? radiusShown(v.radius_km) : "";
+    setMetarValue(v.metar_station || "");
     sField("rotate").value = isNum(v.rotate_seconds) ? v.rotate_seconds : "";
     sField("radar").checked = !!v.radar_enabled;
+    sField("clouds").checked = !!v.clouds_enabled;
   }
+
+  // Lenyíló választó az ablakon belül (a natív select listáját az oprendszer rajzolja, kis betűvel, és nem
+  // mindig az ablaknál nyílik meg). Elemei: { value, label, sub }; a sub halványabban, jobbra igazítva.
+  function makePicker(id, onPick) {
+    const btn = $(id);
+    const list = $(id + "-list");
+    const nameEl = $(id + "-name");
+    let value = null;
+    let options = [];
+
+    function render() {
+      list.replaceChildren();
+      for (const o of options) {
+        const b = el("button", o.value === value ? "active" : "");
+        b.type = "button";
+        b.disabled = !!o.disabled;
+        b.setAttribute("role", "option");
+        b.setAttribute("aria-selected", String(o.value === value));
+        b.append(el("span", "p-label", o.label));
+        if (o.sub) b.append(el("span", "p-sub", o.sub));
+        b.addEventListener("click", () => {
+          set(o.value);
+          close();
+          btn.focus();
+          if (onPick) onPick(o.value);
+        });
+        list.appendChild(b);
+      }
+    }
+
+    function set(v) {
+      value = v;
+      const o = options.find((x) => x.value === v);
+      nameEl.textContent = o ? o.label : v || "";
+      list.querySelectorAll("button").forEach((b, i) => {
+        const on = options[i] && options[i].value === v;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", String(on));
+      });
+    }
+
+    function isOpen() { return !list.classList.contains("hidden"); }
+    function close() { toggle(false); }
+    function toggle(open) {
+      const show = (open == null ? !isOpen() : open) && !btn.disabled;
+      list.classList.toggle("hidden", !show);
+      btn.setAttribute("aria-expanded", String(show));
+      if (show) {
+        const active = list.querySelector("button.active");
+        if (active) active.scrollIntoView({ block: "nearest" });
+      }
+    }
+    btn.addEventListener("click", () => toggle());
+
+    return {
+      fill(opts) { options = opts; render(); set(value); },
+      set,
+      get value() { return value; },
+      isOpen,
+      close,
+      setDisabled(d) { btn.disabled = d; if (d) close(); },
+    };
+  }
+
+  // ---------- térképválasztó (eszközönként)
+  const layerPicker = makePicker("s-layer");
+  const layerName = (l) => (DICT["layer_" + l.id] != null ? t("layer_" + l.id) : l.name);
+  const langPicker = makePicker("s-lang");
+  const unitsPicker = makePicker("s-units");
+  const unitsSub = (u) => [u.alt, u.speed, u.dist, u.temp, u.press].join(" · ");
 
   function fillDevice() {
     sForm.querySelectorAll('input[name="layout"]').forEach((r) => { r.checked = r.value === layout; });
-    const sel = sField("layer");
-    sel.replaceChildren();
-    for (const l of layers) {
-      const o = el("option", null, l.name);
-      o.value = l.id;
-      o.selected = l.id === currentLayer;
-      sel.appendChild(o);
-    }
+    layerPicker.fill(layers.map((l) => ({ value: l.id, label: layerName(l) })));
+    layerPicker.close();
+    langPicker.fill(Object.keys(LANGS).map((k) => ({ value: k, label: (I18N[k] && I18N[k].lang_name) || k })));
+    langPicker.set(lang);
+    langPicker.close();
+    unitsPicker.fill(Object.keys(UNIT_SYSTEMS).map((k) => ({ value: k, label: t("units_" + k), sub: unitsSub(UNIT_SYSTEMS[k]) })));
+    unitsPicker.set(unitsName);
+    unitsPicker.close();
     sField("layer-row").classList.toggle("hidden", layers.length < 2);
     sField("lite").checked = lite;
+    layerPicker.set(currentLayer);
     syncLiteField();
   }
 
   // Lite módban a térkép rögzített: a választó csak a lite térképet mutatja.
   function syncLiteField() {
     const on = sField("lite").checked;
-    const sel = sField("layer");
-    sel.disabled = on;
-    if (on) sel.value = liteLayer().id;
-    else if (!lite) sel.value = currentLayer;
+    layerPicker.setDisabled(on);
+    if (on) layerPicker.set(liteLayer().id);
+    else if (lite) layerPicker.set(loadPref(LAYER_KEY) || cfg.default_layer); // lite módból kilépve a korábbi választás
+    else layerPicker.set(currentLayer);
   }
   sField("lite").addEventListener("change", syncLiteField);
+
+  // ---------- METAR-állomás: a figyelt terület közepe körüli, éppen jelentő állomások
+  const METAR_CUSTOM = "__custom";
+  const metarPicker = makePicker("s-metar", (v) => {
+    sField("metar-custom-row").classList.toggle("hidden", v !== METAR_CUSTOM);
+    if (v === METAR_CUSTOM) sField("metar-custom").focus();
+  });
+  let metarStations = [];
+  let metarStationsFor = "";
+  let metarStationsState = "idle"; // idle | loading | error
+
+  const kmShort = (km) => distText(km);
+
+  function fillMetarOptions() {
+    const cur = metarPicker.value;
+    const nearest = metarStations[0];
+    const opts = [{ value: "AUTO", label: t("metar_auto"), sub: nearest ? t("metar_now", { s: `${nearest.icao} ${nearest.name}` }) : "" }];
+    if (metarStationsState === "loading") opts.push({ value: "-loading", label: t("metar_loading"), disabled: true });
+    if (metarStationsState === "error") opts.push({ value: "-error", label: t("metar_error"), disabled: true });
+    for (const s of metarStations) opts.push({ value: s.icao, label: `${s.icao} – ${s.name}`, sub: kmShort(s.dist_km) });
+    if (cur && cur !== "AUTO" && cur !== METAR_CUSTOM && !metarStations.some((s) => s.icao === cur)) {
+      opts.push({ value: cur, label: t("metar_current", { c: cur }) });
+    }
+    opts.push({ value: METAR_CUSTOM, label: t("metar_custom") });
+    opts.push({ value: "", label: t("metar_none") });
+    metarPicker.fill(opts);
+  }
+
+  async function loadMetarStations() {
+    const lat = toNum(sField("lat").value);
+    const lon = toNum(sField("lon").value);
+    if (!isNum(lat) || !isNum(lon) || Math.abs(lat) > 85 || Math.abs(lon) > 180) return;
+    const key = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+    if (key === metarStationsFor && metarStationsState !== "error") return;
+    metarStationsFor = key;
+    metarStationsState = "loading";
+    fillMetarOptions();
+    try {
+      const r = await getJSON(`/api/metar-stations?lat=${lat}&lon=${lon}`);
+      if (key !== metarStationsFor) return; // közben újabb középpontot adtak meg
+      metarStations = r.stations || [];
+      metarStationsState = "idle";
+    } catch (e) {
+      if (key !== metarStationsFor) return;
+      metarStations = [];
+      metarStationsState = "error";
+    }
+    fillMetarOptions();
+  }
+
+  function setMetarValue(v) {
+    metarPicker.set(v);
+    fillMetarOptions(); // a mostani érték akkor is szerepeljen, ha nincs a közeli állomások között
+    metarPicker.set(v);
+    sField("metar-custom-row").classList.add("hidden");
+    sField("metar-custom").value = "";
+  }
+
+  function metarValue() {
+    const v = metarPicker.value;
+    if (v === METAR_CUSTOM) return sField("metar-custom").value.trim().toUpperCase();
+    return v == null ? "" : v;
+  }
+
+  ["lat", "lon"].forEach((k) => sField(k).addEventListener("change", loadMetarStations));
 
   async function openSettings() {
     settingsMessage("");
@@ -383,6 +640,7 @@
     fillDevice();
     settingsBox.classList.remove("hidden");
     $("s-server").classList.toggle("hidden", !cfg.settings_editable);
+    sField("clouds-row").classList.toggle("hidden", !cfg.clouds_available);
     if (!cfg.settings_editable) return;
     // Első indításkor (nincs helyszín) nem lehet bezárni: előbb meg kell adni.
     $("s-cancel").classList.toggle("hidden", !cfg.has_center);
@@ -391,10 +649,11 @@
       const st = await getJSON("/api/settings");
       loadedValues = st.values;
       fillSettings(st.values);
+      loadMetarStations();
       $("s-reset").classList.toggle("hidden", !st.customized);
-      if (!cfg.has_center) settingsMessage("Add meg a figyelt terület közepét – erre nincs alapérték.");
+      if (!cfg.has_center) settingsMessage(t("msg_need_center"));
     } catch (e) {
-      settingsMessage("A beállítások nem tölthetők be: " + e.message, true);
+      settingsMessage(t("msg_load_failed", { e: e.message }), true);
     }
   }
 
@@ -407,16 +666,43 @@
     applyPair(sField("lat").value) || applyPair(sField("lon").value);
     const lat = toNum(sField("lat").value);
     const lon = toNum(sField("lon").value);
-    if (!isNum(lat) || !isNum(lon)) throw new Error("Add meg a középpont szélességét és hosszúságát (tizedesfok).");
-    return {
+    if (!isNum(lat) || !isNum(lon)) throw new Error(t("msg_need_coords"));
+    // A sugár egységváltás miatt kerekítve látszik: ha nem nyúltak hozzá, a pontos tárolt érték marad.
+    const shown = toNum(sField("radius").value);
+    const o = loadedValues;
+    const radius = o && isNum(o.radius_km) && shown === radiusShown(o.radius_km) ? o.radius_km : shown * KM_PER[U.dist];
+    const v = {
       has_center: true,
       center_lat: lat,
       center_lon: lon,
-      radius_km: toNum(sField("radius").value),
-      metar_station: sField("metar").value.trim().toUpperCase(),
+      radius_km: Math.round(radius * 1000) / 1000,
+      metar_station: metarValue(),
       rotate_seconds: toNum(sField("rotate").value),
       radar_enabled: sField("radar").checked,
+      clouds_enabled: sField("clouds").checked,
     };
+    const bad = validateSettings(v);
+    if (bad.length) throw new Error(bad.map(fieldMessage).join(" "));
+    return v;
+  }
+
+  // Ugyanaz az ellenőrzés, mint a szerveren (settings.go), hogy a hiba a felület nyelvén jelenjen meg.
+  function validateSettings(v) {
+    const bad = [];
+    if (!(Math.abs(v.center_lat) <= 85)) bad.push("center_lat");
+    if (!(Math.abs(v.center_lon) <= 180)) bad.push("center_lon");
+    if (!(v.radius_km >= RADIUS_MIN_KM - 1e-6 && v.radius_km <= RADIUS_MAX_KM + 1e-6)) bad.push("radius_km");
+    if (v.metar_station && !/^[A-Z0-9]{3,4}$/.test(v.metar_station) && v.metar_station !== "AUTO") bad.push("metar_station");
+    if (!(Number.isInteger(v.rotate_seconds) && v.rotate_seconds >= 3 && v.rotate_seconds <= 600)) bad.push("rotate_seconds");
+    return bad;
+  }
+
+  function fieldMessage(f) {
+    if (f === "radius_km") {
+      const k = KM_PER[U.dist];
+      return t("v_radius_km", { min: nf0.format(Math.ceil(RADIUS_MIN_KM / k)), max: nf0.format(Math.floor(RADIUS_MAX_KM / k)), u: U.dist });
+    }
+    return t("v_" + f);
   }
 
   function serverChanged(v) {
@@ -425,7 +711,8 @@
     const same = (a, b) => Math.abs(a - b) < 1e-6;
     return !o.has_center || !same(o.center_lat, v.center_lat) || !same(o.center_lon, v.center_lon) ||
       !same(o.radius_km, v.radius_km) || (o.metar_station || "") !== v.metar_station ||
-      !same(o.rotate_seconds, v.rotate_seconds) || !!o.radar_enabled !== v.radar_enabled;
+      !same(o.rotate_seconds, v.rotate_seconds) || !!o.radar_enabled !== v.radar_enabled ||
+      !!o.clouds_enabled !== v.clouds_enabled;
   }
 
   async function sendSettings(method, body) {
@@ -436,21 +723,34 @@
       body: body ? JSON.stringify(body) : undefined,
     });
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.error || "HTTP " + r.status);
+    if (!r.ok) {
+      // A szerver a hibás mezőket is megnevezi: a felület nyelvén írjuk ki.
+      if (Array.isArray(data.fields) && data.fields.length) throw new Error(data.fields.map(fieldMessage).join(" "));
+      throw new Error(data.error || "HTTP " + r.status);
+    }
     return data;
   }
 
-  // Az eszköz-beállítások azonnal érvényesek; csak a lite mód váltása tölt újra. Visszaadja, kell-e újratöltés.
+  // A megjelenés azonnal érvényes; a lite mód, a nyelv és a mértékegység váltása újratölt. Visszaadja, kell-e újratöltés.
   function applyDeviceSettings() {
     const checked = sForm.querySelector('input[name="layout"]:checked');
     const wantLite = sField("lite").checked;
-    if (wantLite !== lite) {
+    let reload = false;
+    if (langPicker.value && langPicker.value !== lang) {
+      savePref(LANG_KEY, langPicker.value);
+      reload = true;
+    }
+    if (unitsPicker.value && unitsPicker.value !== unitsName) {
+      savePref(UNITS_KEY, unitsPicker.value);
+      reload = true;
+    }
+    if (wantLite !== lite || reload) {
       savePref(LITE_KEY, wantLite ? "1" : "0");
       if (checked) savePref(LAYOUT_KEY, checked.value);
-      if (!wantLite && sField("layer").value) savePref(LAYER_KEY, sField("layer").value);
+      if (!wantLite && layerPicker.value) savePref(LAYER_KEY, layerPicker.value);
       return true;
     }
-    if (!lite && sField("layer").value) setLayer(sField("layer").value, true);
+    if (!lite && layerPicker.value) setLayer(layerPicker.value, true);
     if (checked && checked.value !== layout) {
       layout = checked.value;
       savePref(LAYOUT_KEY, layout);
@@ -476,10 +776,10 @@
       else closeSettings();
       return;
     }
-    settingsMessage("Mentés…");
+    settingsMessage(t("msg_saving"));
     try {
       await sendSettings("POST", values);
-      settingsMessage("Elmentve, újratöltés…");
+      settingsMessage(t("msg_saved"));
       location.reload();
     } catch (err) {
       settingsMessage(err.message, true);
@@ -487,7 +787,7 @@
   });
 
   $("s-reset").addEventListener("click", async () => {
-    settingsMessage("Visszaállítás…");
+    settingsMessage(t("msg_resetting"));
     try {
       await sendSettings("DELETE");
       location.reload();
@@ -498,23 +798,31 @@
 
   $("s-cancel").addEventListener("click", closeSettings);
   settingsBox.addEventListener("click", (e) => { if (e.target === settingsBox) closeSettings(); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSettings(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    // előbb a lenyíló lista zárul
+    const open = [layerPicker, langPicker, unitsPicker, metarPicker].find((p) => p.isOpen());
+    if (open) open.close();
+    else closeSettings();
+  });
 
   $("s-mapcenter").addEventListener("click", () => {
     const c = map.getCenter();
     sField("lat").value = fmtCoord(c.lat);
     sField("lon").value = fmtCoord(c.lng);
+    loadMetarStations();
   });
 
   $("s-geo").addEventListener("click", () => {
-    settingsMessage("Helymeghatározás…");
+    settingsMessage(t("msg_locating"));
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         sField("lat").value = fmtCoord(pos.coords.latitude);
         sField("lon").value = fmtCoord(pos.coords.longitude);
+        loadMetarStations();
         settingsMessage("");
       },
-      (err) => settingsMessage("A helymeghatározás nem sikerült: " + err.message, true),
+      (err) => settingsMessage(t("msg_geo_failed", { e: err.message }), true),
       { enableHighAccuracy: false, timeout: 15000 }
     );
   });
@@ -571,7 +879,7 @@
       });
       showBrightValue(r.percent);
     } catch (e) {
-      brightMessage("Nem sikerült beállítani a fényerőt.");
+      brightMessage(t("bright_failed"));
     }
   }
 
@@ -581,10 +889,10 @@
     keepBrightOpen();
     try {
       const r = await getJSON("/api/brightness");
-      if (!r.available) brightMessage(r.error || "Itt nem állítható a fényerő.");
+      if (!r.available) brightMessage(t("bright_unavailable"));
       showBrightValue(r.percent);
     } catch (e) {
-      brightMessage("A szerver nem válaszol.");
+      brightMessage(t("bright_no_server"));
     }
   }
 
@@ -662,7 +970,9 @@
 
     lastUpdate = payload.updated;
     lastOk = payload.ok !== false;
-    lastError = payload.error || null;
+    lastError = payload.error_code
+      ? t("err_" + payload.error_code, { e: payload.error || "" })
+      : payload.error || null;
     rotationTick();
     renderList();
     renderFocus();
@@ -1203,7 +1513,7 @@
         el("td", "cs", label(a)),
         el("td", "ty", a.type || ""),
         el("td", "num al", fmtAlt(a)),
-        el("td", "num di", nf0.format(a.dist_nm * NM_TO_KM) + " km")
+        el("td", "num di", distText(a.dist_nm * NM_TO_KM, 0))
       );
       tr.addEventListener("click", () => onTap(a.hex));
       list.appendChild(tr);
@@ -1282,15 +1592,15 @@
     }
 
     const rows = [
-      ["Típus", typeText(a, ac), true],
-      ["Magasság", fmtAlt(a)],
-      ["Sebesség", fmtSpeed(a)],
-      ["Függőleges", fmtVrate(a.vrate)],
-      ["Irány", isNum(a.track) ? `${Math.round(a.track)}° ${dirText(a.track)}` : "–"],
-      ["Távolság", fmtDist(a)],
-      ["Lajstrom", (ac && ac.registration) || a.reg || "–"],
+      [t("f_type"), typeText(a, ac), true],
+      [t("f_alt"), fmtAlt(a)],
+      [t("f_speed"), fmtSpeed(a)],
+      [t("f_vrate"), fmtVrate(a.vrate)],
+      [t("f_track"), isNum(a.track) ? `${Math.round(a.track)}° ${dirText(a.track)}` : "–"],
+      [t("f_dist"), fmtDist(a)],
+      [t("f_reg"), (ac && ac.registration) || a.reg || "–"],
     ];
-    if (EMERGENCY.has(a.squawk)) rows.push(["Squawk – vészhelyzet", a.squawk, true]);
+    if (EMERGENCY.has(a.squawk)) rows.push([t("f_squawk"), a.squawk, true]);
     const grid = $("f-data");
     grid.replaceChildren();
     for (const [k, v, wide] of rows) {
@@ -1309,10 +1619,10 @@
     if (hold) {
       const left = Math.max(0, rot.until - now);
       frac = left / cfg.hold_ms;
-      modeText = `rögzítve · ${Math.ceil(left / 1000)} mp`;
+      modeText = t("mode_hold", { s: Math.ceil(left / 1000) });
     } else {
       frac = 1 - Math.max(0, rot.nextAt - now) / cfg.rotate_ms;
-      modeText = "automatikus";
+      modeText = t("mode_auto");
     }
     const scale = `scaleX(${Math.min(1, Math.max(0, frac)).toFixed(3)})`;
     if (layout === "compact") {
@@ -1329,18 +1639,20 @@
   function renderWeather(w) {
     lastWeather = w;
     updateRadar(w.radar);
+    updateSatellite(w.satellite);
     if (!showPanel()) return;
     const c = w.current || {};
-    $("wx-temp").textContent = isNum(c.temperature_2m) ? `${Math.round(c.temperature_2m)}°C` : "–";
+    $("wx-temp").textContent = isNum(c.temperature_2m) ? tempText(c.temperature_2m).replace(" ", "") : "–";
     $("wx-desc").textContent = wmoText(c.weather_code);
     const parts = [];
     if (isNum(c.wind_speed_10m)) {
-      let wind = `${dirText(c.wind_direction_10m)} ${Math.round(c.wind_speed_10m)} km/h`;
-      if (isNum(c.wind_gusts_10m) && c.wind_gusts_10m > c.wind_speed_10m + 5) wind += ` (${Math.round(c.wind_gusts_10m)})`;
+      // Az Open-Meteo km/h-ban adja: csomóra váltva a közös átváltón megy át.
+      let wind = `${dirText(c.wind_direction_10m)} ${speedText(c.wind_speed_10m / 1.852)}`;
+      if (isNum(c.wind_gusts_10m) && c.wind_gusts_10m > c.wind_speed_10m + 5) wind += ` (${nf0.format(speedVal(c.wind_gusts_10m / 1.852))})`;
       parts.push(wind);
     }
     if (isNum(c.cloud_cover)) parts.push(`☁ ${Math.round(c.cloud_cover)}%`);
-    if (isNum(c.pressure_msl)) parts.push(`${Math.round(c.pressure_msl)} hPa`);
+    if (isNum(c.pressure_msl)) parts.push(pressText(c.pressure_msl));
     $("wx-line").textContent = parts.join(" · ");
 
     const m = w.metar;
@@ -1351,29 +1663,97 @@
       const cat = $("wx-cat");
       cat.textContent = m.flight_category || m.station;
       cat.className = "cat " + (FLIGHT_CAT_CLASS[m.flight_category] || "");
+      cat.title = m.flight_category ? t("cat_" + m.flight_category) : "";
+      const head = [m.station];
+      if (m.name) head.push(m.name);
+      if (m.auto && isNum(m.dist_km)) head.push(kmShort(m.dist_km));
+      if (isNum(m.obs_time)) head.push(new Date(m.obs_time * 1000).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" }));
+      $("wx-station").textContent = head.join(" · ");
+      $("wx-decoded").textContent = metarSummary(m.decoded);
     } else {
       box.classList.add("hidden");
     }
   }
 
+  // ---------- METAR a felület nyelvén: szél · látás · jelenségek · felhőzet · hőmérséklet · légnyomás
+  // Egy jelenségcsoport, pl. "-SHRA" → "light rain showers", "TSRA" → "thunderstorm with rain", "VCFG" → "fog nearby".
+  function wxGroup(code) {
+    const W = DICT.wx;
+    let c = code;
+    let intensity = "";
+    if (c[0] === "-") { intensity = W.light; c = c.slice(1); }
+    else if (c[0] === "+") { intensity = W.heavy; c = c.slice(1); }
+    let near = false;
+    if (c.startsWith("VC")) { near = true; c = c.slice(2); }
+    const finish = (text) => (near ? W.near.replace("{x}", text) : text);
+    if (W.special[c]) return finish(W.special[c]);
+    const words = [];
+    const phen = [];
+    let ts = false;
+    let sh = false;
+    for (let i = 0; i < c.length; i += 2) {
+      const k = c.slice(i, i + 2);
+      if (k === "TS") ts = true;
+      else if (k === "SH" && !W.desc.SH) sh = true;
+      else if (W.desc[k]) words.push(W.desc[k]);
+      else if (W.phen[k]) phen.push(sh && W.showerPhen && W.showerPhen[k] ? W.showerPhen[k] : W.phen[k]);
+      else return code; // ismeretlen: a kód maga
+    }
+    let p = phen.join(W.and);
+    if (sh && W.showers && p) p = W.showers.replace("{x}", p);
+    else if (sh && !p) p = DICT.wmo_showers;
+    let text = [intensity, ...words, p].filter(Boolean).join(" ");
+    if (ts) text = p ? W.tsWith.replace("{x}", text) : [intensity, W.ts].filter(Boolean).join(" ");
+    return finish(text);
+  }
+
+  const wxText = (wx) => wx.split(/\s+/).filter(Boolean).map(wxGroup).join(", ");
+
+  function metarSummary(d) {
+    if (!d) return "";
+    const parts = [];
+    if (isNum(d.wind_kt)) {
+      if (d.wind_kt < 1) parts.push(t("wind_calm"));
+      else {
+        const sp = speedText(d.wind_kt);
+        let wind = d.wind_variable || !isNum(d.wind_dir) ? t("wind_var", { s: sp }) : t("wind_dir", { d: dirText(d.wind_dir), s: sp });
+        if (isNum(d.gust_kt)) wind += t("gusts", { g: nf0.format(speedVal(d.gust_kt)) });
+        parts.push(wind);
+      }
+    }
+    if (d.cavok) parts.push(t("cavok"));
+    else if (isNum(d.vis_m)) parts.push(t("vis", { v: visText(d.vis_m) }));
+    if (d.wx) parts.push(wxText(d.wx));
+    if (!d.cavok) {
+      if (isNum(d.vert_vis_ft)) parts.push(t("sky_obscured", { v: altText(d.vert_vis_ft) }));
+      else if (d.clouds && d.clouds.length) {
+        parts.push(d.clouds.map((c) => (DICT["cloud_" + c.cover] || c.cover) + (isNum(c.base_ft) ? " " + altText(c.base_ft) : "")).join(", "));
+      } else if (d.cover === "NSC") parts.push(t("nsc"));
+      else if (["CLR", "SKC", "NCD"].includes(d.cover)) parts.push(t("sky_clear"));
+    }
+    if (isNum(d.temp_c)) parts.push(isNum(d.dew_c) ? t("temp_dew", { t: tempText(d.temp_c), d: tempText(d.dew_c) }) : tempText(d.temp_c));
+    if (isNum(d.qnh_hpa)) parts.push(pressText(d.qnh_hpa));
+    return parts.join(" · ");
+  }
+
   function renderClock() {
     if (!showPanel()) return;
     const d = new Date();
-    $("time").textContent = d.toLocaleTimeString("hu-HU", { hour: "2-digit", minute: "2-digit" });
-    $("date").textContent = d.toLocaleDateString("hu-HU", { weekday: "long", month: "long", day: "numeric" });
+    $("time").textContent = d.toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
+    $("date").textContent = d.toLocaleDateString(LOCALE, { weekday: "long", month: "long", day: "numeric" });
   }
 
   function renderStatus() {
     if (!showPanel()) return;
     const s = $("status");
     if (!isNum(lastUpdate)) {
-      s.textContent = lastError || "Várakozás adatra…";
+      s.textContent = lastError || t("waiting");
       s.className = "warn";
       return;
     }
     const age = Math.max(0, Math.round(serverNow() - lastUpdate));
-    let text = `${planes.size} gép · frissítve ${age} mp-e`;
-    if (!lastOk && lastError) text += ` · hiba: ${lastError}`;
+    let text = t("status", { n: planes.size, age });
+    if (!lastOk && lastError) text += " · " + t("status_error", { e: lastError });
     s.textContent = text;
     s.className = age > STALE_S || !lastOk ? "warn" : "";
   }
@@ -1384,7 +1764,7 @@
       applyAircraft(await getJSON("/api/aircraft.json"));
     } catch (e) {
       lastOk = false;
-      lastError = "a helyi szerver nem válaszol";
+      lastError = t("server_down");
       renderStatus();
     } finally {
       setTimeout(pollAircraft, AIRCRAFT_POLL_MS);
@@ -1395,7 +1775,13 @@
   let lastWeather = null;
   let weatherWaiting = false;
   let weatherTimer = null;
-  const weatherNeeded = () => showPanel() || cfg.radar_enabled;
+  const needsSatellite = () => cloudsOn || !!(currentDef && currentDef.live);
+  const weatherNeeded = () => showPanel() || cfg.radar_enabled || needsSatellite();
+
+  // Azonnali lekérés (pl. élő műholdképre váltáskor, hogy ne kelljen a következő körre várni).
+  function kickWeather() {
+    if (typeof pollWeather === "function" && weatherReady) pollWeather();
+  }
 
   async function pollWeather() {
     clearTimeout(weatherTimer);
@@ -1410,6 +1796,9 @@
       renderWeather(w);
       // Indulás vagy helyszínváltás után a szervernek még nincs adata: hamarosan újra.
       if (!isNum(w.updated)) next = 3000;
+      // A műholdkép időpontja is hamar kell (a szerver induláskor kéri le).
+      const st = w.satellite || {};
+      if ((cloudsOn && !st.clouds) || (currentDef && currentDef.live && !st[currentDef.live])) next = 3000;
     } catch (e) {
       next = 10 * 1000;
     } finally {
@@ -1429,6 +1818,7 @@
 
   // ---------- indulás
   applyLayout();
+  weatherReady = true;
   setInterval(() => { renderClock(); renderStatus(); }, UI_MS);
   requestDraw();
   pollAircraft();

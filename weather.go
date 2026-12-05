@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log"
 	"net/http"
 	"net/url"
@@ -20,13 +19,6 @@ var (
 
 const openMeteoFields = "temperature_2m,relative_humidity_2m,apparent_temperature,weather_code," +
 	"cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m"
-
-type Metar struct {
-	Station        string `json:"station"`
-	Raw            string `json:"raw"`
-	FlightCategory string `json:"flight_category"`
-	ObsTime        any    `json:"obs_time"`
-}
 
 type Radar struct {
 	Host string `json:"host"`
@@ -65,30 +57,6 @@ func fetchCurrentWeather(client *http.Client, v LiveValues) (map[string]any, err
 	return data.Current, nil
 }
 
-func fetchMetar(client *http.Client, station string) (*Metar, error) {
-	if station == "" {
-		return nil, nil
-	}
-	var data []struct {
-		IcaoID  string `json:"icaoId"`
-		RawOb   string `json:"rawOb"`
-		FltCat  string `json:"fltCat"`
-		ObsTime any    `json:"obsTime"`
-	}
-	err := getJSON(client, metarURL+"?"+url.Values{"ids": {station}, "format": {"json"}}.Encode(), &data)
-	if errors.Is(err, errNoContent) || (err == nil && len(data) == 0) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	m := data[0]
-	if m.IcaoID == "" {
-		m.IcaoID = station
-	}
-	return &Metar{Station: m.IcaoID, Raw: m.RawOb, FlightCategory: m.FltCat, ObsTime: m.ObsTime}, nil
-}
-
 func fetchRadar(client *http.Client) (*Radar, error) {
 	var data struct {
 		Host  string `json:"host"`
@@ -120,6 +88,13 @@ type WeatherPoller struct {
 	client *http.Client
 	mu     sync.RWMutex
 	snap   WeatherSnapshot
+
+	stations metarStations // a beállítások METAR-választójához
+}
+
+// MetarStations – a pont körüli, éppen jelentő METAR-állomások távolság szerint.
+func (w *WeatherPoller) MetarStations(lat, lon float64) ([]MetarStation, error) {
+	return w.stations.get(w.client, lat, lon)
 }
 
 func NewWeatherPoller(cfg *Config, client *http.Client) *WeatherPoller {
@@ -143,7 +118,13 @@ func (w *WeatherPoller) pollOnce() bool {
 		log.Printf("időjárás lekérése sikertelen: %v", err)
 		errs["current"] = shortError(err)
 	}
-	metar, metarErr := fetchMetar(w.client, v.MetarStation)
+	var metar *Metar
+	var metarErr error
+	if v.MetarStation == metarAuto {
+		metar, metarErr = nearestMetar(w.client, v) // a figyelt terület közepéhez legközelebbi jelentő állomás
+	} else {
+		metar, metarErr = fetchMetar(w.client, v.MetarStation)
+	}
 	if metarErr != nil {
 		log.Printf("METAR lekérése sikertelen: %v", metarErr)
 		errs["metar"] = shortError(metarErr)

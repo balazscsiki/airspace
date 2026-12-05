@@ -2,6 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -364,7 +367,7 @@ func TestHandlers(t *testing.T) {
 	os.WriteFile(filepath.Join(dev, "brightness"), []byte("7500\n"), 0o644)
 
 	client := http.DefaultClient
-	app, err := NewApp(cfg, NewAircraftPoller(cfg, client), NewWeatherPoller(cfg, client), NewLookup(cfg, client), NewTiles(cfg, client))
+	app, err := NewApp(cfg, NewAircraftPoller(cfg, client), NewWeatherPoller(cfg, client), NewLookup(cfg, client), NewTiles(cfg, client), NewSatellite(cfg, client))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +439,7 @@ func TestHandlers(t *testing.T) {
 func TestSettingsAPI(t *testing.T) {
 	cfg := testConfig(t)
 	client := http.DefaultClient
-	app, err := NewApp(cfg, NewAircraftPoller(cfg, client), NewWeatherPoller(cfg, client), NewLookup(cfg, client), NewTiles(cfg, client))
+	app, err := NewApp(cfg, NewAircraftPoller(cfg, client), NewWeatherPoller(cfg, client), NewLookup(cfg, client), NewTiles(cfg, client), NewSatellite(cfg, client))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +463,7 @@ func TestSettingsAPI(t *testing.T) {
 		t.Fatalf("JSON Content-Type nélkül el kell utasítani (CSRF ellen): %d", rec.Code)
 	}
 	if rec := do("POST", "/api/settings", `{"has_center":true,"center_lat":95,"center_lon":0,"radius_km":60,"rotate_seconds":20}`, asJSON); rec.Code != 400 ||
-		!strings.Contains(rec.Body.String(), "szélesség") {
+		!strings.Contains(rec.Body.String(), "szélesség") || !strings.Contains(rec.Body.String(), `"fields":["center_lat"]`) {
 		t.Fatalf("hibás értékre 400 kell: %d %s", rec.Code, rec.Body)
 	}
 	if rec := do("POST", "/api/settings", `{"center_lat":1,"valami":2}`, asJSON); rec.Code != 400 {
@@ -502,7 +505,7 @@ func TestBrightnessDisabled(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.BrightnessEnabled = false
 	client := http.DefaultClient
-	app, err := NewApp(cfg, NewAircraftPoller(cfg, client), NewWeatherPoller(cfg, client), NewLookup(cfg, client), NewTiles(cfg, client))
+	app, err := NewApp(cfg, NewAircraftPoller(cfg, client), NewWeatherPoller(cfg, client), NewLookup(cfg, client), NewTiles(cfg, client), NewSatellite(cfg, client))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -539,5 +542,219 @@ func TestTilesRejectNonImage(t *testing.T) {
 	}
 	if _, _, ok := tiles.Get("test", 6, 35, 22); ok {
 		t.Fatal("a HTML választ nem szabad csempeként elmenteni")
+	}
+}
+
+func TestSatellite(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.SatelliteEnabled = true
+	v := cfg.Live.Get()
+	v.CloudsEnabled = true
+	if err := cfg.Live.Set(v); err != nil {
+		t.Fatal(err)
+	}
+
+	latest := "2026-12-05T12:40:00.000Z"
+	var getMaps int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/mtg_fd/ir105_hrfi/wms", "/mtg_fd/rgb_geocolour/wms":
+			w.Write([]byte(`<Layer><Dimension name="time" default="` + latest + `" units="ISO8601">2024-09-23T00:00:00.000Z/` +
+				latest + `/PT10M</Dimension></Layer>`))
+		case "/wms":
+			getMaps++
+			if r.URL.Query().Get("time") == "" || r.URL.Query().Get("crs") != "EPSG:3857" {
+				t.Errorf("hiányos GetMap: %s", r.URL.RawQuery)
+			}
+			// bal fele meleg talaj (sötét), jobb fele hideg felhő (világos)
+			img := image.NewGray(image.Rect(0, 0, 256, 256))
+			for y := 0; y < 256; y++ {
+				for x := 0; x < 256; x++ {
+					g := uint8(60)
+					if x >= 128 {
+						g = 200
+					}
+					img.SetGray(x, y, color.Gray{Y: g})
+				}
+			}
+			png.Encode(w, img)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	old := eumetsatURL
+	eumetsatURL = srv.URL
+	defer func() { eumetsatURL = old }()
+
+	sat := NewSatellite(cfg, srv.Client())
+	sat.pollOnce()
+	times := sat.Times()
+	if times["clouds"] != "2026-12-05T12:40:00Z" || times["geocolour"] != "2026-12-05T12:40:00Z" {
+		t.Fatalf("időpontok: %v", times)
+	}
+
+	path, ct, ok := sat.Tile("clouds", times["clouds"], 5, 17, 11)
+	if !ok || ct != "image/png" {
+		t.Fatalf("felhőcsempe: ok=%v ct=%q", ok, ct)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(f)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, a := img.At(10, 10).RGBA(); a != 0 {
+		t.Errorf("a talaj legyen átlátszó, alpha=%d", a)
+	}
+	if _, _, _, a := img.At(200, 10).RGBA(); a < 0xc000 {
+		t.Errorf("a felhő legyen fedő, alpha=%d", a)
+	}
+	if _, _, ok := sat.Tile("clouds", times["clouds"], 5, 17, 11); !ok || getMaps != 1 {
+		t.Errorf("a második kérés a cache-ből jöjjön (GetMap: %d)", getMaps)
+	}
+
+	// Ismeretlen időpont, túl nagy nagyítás, ismeretlen termék: nem kérhető (a proxy ne legyen nyitott archívum).
+	for _, c := range []struct {
+		id, tm string
+		z      int
+	}{{"clouds", "2020-01-01T00:00:00Z", 5}, {"clouds", times["clouds"], 12}, {"x", times["clouds"], 5}} {
+		if _, _, ok := sat.Tile(c.id, c.tm, c.z, 0, 0); ok {
+			t.Errorf("nem kérhető: %+v", c)
+		}
+	}
+
+	// Új időpont: az előző még kérhető, a két időpontnál régebbi csempék törlődnek.
+	first := times["clouds"]
+	latest = "2026-12-05T12:50:00.000Z"
+	sat.pollOnce()
+	if _, _, ok := sat.Tile("clouds", first, 5, 17, 11); !ok {
+		t.Error("az előző időpont még kérhető legyen")
+	}
+	sat.Tile("clouds", "2026-12-05T12:50:00Z", 5, 17, 11)
+	latest = "2026-12-05T13:00:00.000Z"
+	sat.pollOnce()
+	if fileExists(filepath.Join(sat.root("clouds"), satDir(first))) {
+		t.Error("a régi időpont csempéi törlődjenek")
+	}
+
+	// A felület az időjárás-válaszban kapja meg az időpontokat.
+	app, err := NewApp(cfg, NewAircraftPoller(cfg, srv.Client()), NewWeatherPoller(cfg, srv.Client()), NewLookup(cfg, srv.Client()),
+		NewTiles(cfg, srv.Client()), sat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	app.Routes().ServeHTTP(rec, httptest.NewRequest("GET", "/api/weather.json", nil))
+	var wr struct {
+		Satellite map[string]string `json:"satellite"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &wr)
+	if wr.Satellite["clouds"] != "2026-12-05T13:00:00Z" {
+		t.Errorf("weather.json satellite: %s", rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	app.Routes().ServeHTTP(rec, httptest.NewRequest("GET", "/sat/clouds/2026-12-05T13:00:00Z/5/17/11", nil))
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "image/png" {
+		t.Errorf("/sat csempe: %d %s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+}
+
+func TestMetar(t *testing.T) {
+	var bboxCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch {
+		case q.Get("bbox") != "":
+			bboxCalls++
+			w.Write([]byte(`[
+				{"icaoId":"LOWW","name":"Vienna Intl, WI, AT","lat":48.110,"lon":16.570,"rawOb":"LOWW 051320Z 07006KT 8000 BR OVC006 01/00 Q1033","fltCat":"IFR",
+				 "temp":1,"dewp":0,"wdir":70,"wspd":6,"altim":1033,"wxString":"BR","cover":"OVC","clouds":[{"cover":"OVC","base":600}]},
+				{"icaoId":"LHBP","name":"Budapest Arpt, BU, HU","lat":47.437,"lon":19.262,"rawOb":"METAR LHBP 051250Z AUTO VRB01KT 9999 NCD 01/M05 Q1032 NOSIG","fltCat":"VFR",
+				 "temp":1,"dewp":-5,"wdir":"VRB","wspd":1,"visib":"6+","altim":1032,"cover":"CLR","clouds":[]},
+				{"icaoId":"LZIB","name":"Bratislava/Ivanka Arpt, BL, SK","lat":48.17,"lon":17.213,"rawOb":"LZIB 051250Z 00000KT CAVOK 03/M04 Q1031","fltCat":"VFR",
+				 "temp":3,"dewp":-4,"wdir":0,"wspd":0,"altim":1031,"cover":"CAVOK","clouds":[]}]`))
+		case q.Get("ids") == "KJFK":
+			w.Write([]byte(`[{"icaoId":"KJFK","name":"New York/JF Kennedy Intl, NY, US","rawOb":"KJFK 051251Z 31012G22KT 3SM -RA VV005 05/03 A2992",
+				"temp":5,"dewp":3,"wdir":310,"wspd":12,"wgst":22,"visib":3,"altim":1013.2,"wxString":"-RA","clouds":[]}]`))
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer srv.Close()
+	old := metarURL
+	metarURL = srv.URL
+	defer func() { metarURL = old }()
+
+	// Automatikus: a figyelt terület közepéhez (Budapest mellett) legközelebbi állomás.
+	cfg := testConfig(t)
+	v := cfg.Live.Get()
+	v.CenterLat, v.CenterLon, v.MetarStation = 47.4979, 19.0402, "auto"
+	if err := cfg.Live.Set(v); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Live.Get().MetarStation != metarAuto {
+		t.Fatalf("az auto nagybetűs AUTO legyen: %q", cfg.Live.Get().MetarStation)
+	}
+	m, err := nearestMetar(srv.Client(), cfg.Live.Get())
+	if err != nil || m == nil || m.Station != "LHBP" || !m.Auto || m.Name != "Budapest" || m.DistKM == nil || *m.DistKM > 20 {
+		t.Fatalf("legközelebbi: %+v, %v", m, err)
+	}
+	d := m.Decoded
+	if !d.WindVar || d.WindDir != nil || d.VisM == nil || *d.VisM != 10000 || d.QNH == nil || *d.QNH != 1032 || *d.DewC != -5 {
+		t.Errorf("LHBP kibontva: %+v", d)
+	}
+
+	// Látás méterben a nyers kódból, felhőréteg, jelenség, CAVOK, szélcsend.
+	near, _ := fetchNearbyMetars(srv.Client(), 47.4979, 19.0402)
+	byID := map[string]*MetarDecoded{}
+	for _, n := range near {
+		byID[n.rec.IcaoID] = n.rec.toMetar().Decoded
+	}
+	if e := byID["LOWW"]; *e.VisM != 8000 || *e.WindDir != 70 || e.Wx != "BR" || len(e.Clouds) != 1 || *e.Clouds[0].BaseFt != 600 {
+		t.Errorf("LOWW: %+v", e)
+	}
+	if e := byID["LZIB"]; !e.Cavok || *e.VisM != 10000 || e.WindDir != nil || e.WindVar {
+		t.Errorf("LZIB (CAVOK, szélcsend): %+v", e)
+	}
+
+	// Amerikai jelentés: mérföld → méter, széllökés, függőleges látás.
+	us, err := fetchMetar(srv.Client(), "KJFK")
+	if err != nil || us == nil {
+		t.Fatal(err)
+	}
+	if e := us.Decoded; *e.VisM < 4800 || *e.VisM > 4850 || *e.GustKT != 22 || e.VertVisFt == nil || *e.VertVisFt != 500 {
+		t.Errorf("KJFK: %+v", e)
+	}
+
+	// A beállítások választólistája távolság szerint, gyorsítótárral.
+	app, err := NewApp(cfg, NewAircraftPoller(cfg, srv.Client()), NewWeatherPoller(cfg, srv.Client()), NewLookup(cfg, srv.Client()),
+		NewTiles(cfg, srv.Client()), NewSatellite(cfg, srv.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(url string) (int, string) {
+		rec := httptest.NewRecorder()
+		app.Routes().ServeHTTP(rec, httptest.NewRequest("GET", url, nil))
+		return rec.Code, rec.Body.String()
+	}
+	calls := bboxCalls
+	code, body := get("/api/metar-stations?lat=47.4979&lon=19.0402")
+	var st struct {
+		Stations []MetarStation `json:"stations"`
+	}
+	json.Unmarshal([]byte(body), &st)
+	if code != 200 || len(st.Stations) != 3 || st.Stations[0].ICAO != "LHBP" || st.Stations[1].ICAO != "LZIB" || st.Stations[2].Name != "Vienna" {
+		t.Errorf("állomáslista: %d %s", code, body)
+	}
+	get("/api/metar-stations?lat=47.4979&lon=19.0402")
+	if bboxCalls != calls+1 {
+		t.Errorf("a második kérés a gyorsítótárból jöjjön (%d lekérés)", bboxCalls-calls)
+	}
+	if code, _ := get("/api/metar-stations?lat=abc&lon=11"); code != http.StatusBadRequest {
+		t.Errorf("hibás koordináta: %d", code)
 	}
 }

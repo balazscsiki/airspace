@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="hu">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <title>Légtér</title>
+  <title>Airspace</title>
   <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="/static/app.css?v={{.V}}">
 </head>
@@ -21,7 +21,11 @@
           <div id="wx-line" class="muted"></div>
         </div>
       </div>
-      <div id="wx-metar" class="metar hidden"><span id="wx-cat" class="cat"></span><code id="wx-raw"></code></div>
+      <div id="wx-metar" class="metar hidden">
+        <div class="metar-head"><span id="wx-cat" class="cat"></span><span id="wx-station"></span></div>
+        <div id="wx-decoded" class="metar-decoded"></div>
+        <code id="wx-raw"></code>
+      </div>
 
       <section id="focus" class="card hidden">
         <div class="focus-head">
@@ -34,7 +38,7 @@
         <div class="photo-box">
           <img id="f-photo" alt="" class="hidden">
           <div id="f-photo-empty" class="photo-empty"></div>
-          <span id="f-credit" class="credit hidden">Fotó: airport-data.com</span>
+          <span id="f-credit" class="credit hidden" data-i18n="photo_credit"></span>
         </div>
         <div id="f-route" class="route hidden">
           <div class="ap"><b id="f-orig-code"></b><span id="f-orig-city"></span></div>
@@ -44,73 +48,101 @@
         <div id="f-data" class="kv-grid"></div>
         <div class="progress"><div id="f-progress"></div></div>
       </section>
-      <section id="focus-empty" class="card muted">Nincs gép a környéken.</section>
+      <section id="focus-empty" class="card muted" data-i18n="no_aircraft"></section>
 
       <section id="list-card" class="card">
-        <h2>Közeli gépek <span id="count"></span></h2>
+        <h2><span data-i18n="nearby"></span> <span id="count"></span></h2>
         <div class="list-scroll">
           <table class="ac-table">
             <thead>
-              <tr><th class="c-sw" aria-label="Szín"></th><th>Gép</th><th>Típus</th><th class="num">Magasság</th><th class="num">Távolság</th></tr>
+              <tr><th class="c-sw" data-i18n-aria="col_color"></th><th data-i18n="col_aircraft"></th><th data-i18n="col_type"></th><th class="num" data-i18n="col_alt"></th><th class="num" data-i18n="col_dist"></th></tr>
             </thead>
             <tbody id="aircraft-list"></tbody>
           </table>
         </div>
       </section>
 
-      <footer id="status">Indulás…</footer>
+      <footer id="status" data-i18n="starting"></footer>
     </aside>
   </div>
 
   <div id="settings" class="overlay hidden">
     <form id="settings-form" class="sheet settings" novalidate autocomplete="off">
-      <h2>Beállítások</h2>
+      <h2 data-i18n="s_title"></h2>
       <fieldset>
-        <legend>Ezen az eszközön</legend>
-        <div class="seg" role="radiogroup" aria-label="Elrendezés">
-          <label><input type="radio" name="layout" value="panel"><span>Oldalpanel<small>óra, időjárás, adatlap, lista</small></span></label>
-          <label><input type="radio" name="layout" value="compact"><span>Kompakt<small>csak térkép, buborék a gép mellett</small></span></label>
+        <legend data-i18n="s_appearance"></legend>
+        <div class="seg" role="radiogroup" data-i18n-aria="s_layout">
+          <label><input type="radio" name="layout" value="panel"><span><span data-i18n="layout_panel"></span><small data-i18n="layout_panel_sub"></small></span></label>
+          <label><input type="radio" name="layout" value="compact"><span><span data-i18n="layout_compact"></span><small data-i18n="layout_compact_sub"></small></span></label>
         </div>
-        <label id="s-layer-row" class="select">Térkép<select id="s-layer"></select></label>
-        <label class="check lite"><input id="s-lite" type="checkbox"><span>Lite mód<small>Gyenge eszközre: a legkönnyebb térkép, animációk nélkül, ritkább frissítéssel. Váltáskor újratölt.</small></span></label>
+        <div id="s-layer-row" class="field">
+          <span class="field-label" id="s-layer-label" data-i18n="s_map"></span>
+          <button type="button" id="s-layer" class="picker" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="s-layer-label s-layer-name">
+            <span id="s-layer-name"></span><span class="chev" aria-hidden="true"></span>
+          </button>
+          <div id="s-layer-list" class="picker-list hidden" role="listbox" aria-labelledby="s-layer-label"></div>
+        </div>
+        <div class="field">
+          <span class="field-label" id="s-lang-label" data-i18n="s_language"></span>
+          <button type="button" id="s-lang" class="picker" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="s-lang-label s-lang-name">
+            <span id="s-lang-name"></span><span class="chev" aria-hidden="true"></span>
+          </button>
+          <div id="s-lang-list" class="picker-list hidden" role="listbox" aria-labelledby="s-lang-label"></div>
+        </div>
+        <div class="field">
+          <span class="field-label" id="s-units-label" data-i18n="s_units"></span>
+          <button type="button" id="s-units" class="picker" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="s-units-label s-units-name">
+            <span id="s-units-name"></span><span class="chev" aria-hidden="true"></span>
+          </button>
+          <div id="s-units-list" class="picker-list hidden" role="listbox" aria-labelledby="s-units-label"></div>
+        </div>
+        <label class="check lite"><input id="s-lite" type="checkbox"><span><span data-i18n="s_lite"></span><small data-i18n="s_lite_sub"></small></span></label>
       </fieldset>
       <div id="s-server">
       <fieldset>
-        <legend>Figyelt terület (minden eszközön)</legend>
+        <legend data-i18n="s_area"></legend>
         <div class="row2">
-          <label>Szélesség<input id="s-lat" inputmode="decimal" placeholder="pl. 47.4979"></label>
-          <label>Hosszúság<input id="s-lon" inputmode="decimal" placeholder="pl. 19.0402"></label>
+          <label><span data-i18n="s_lat"></span><input id="s-lat" inputmode="decimal" data-i18n-placeholder="ph_lat"></label>
+          <label><span data-i18n="s_lon"></span><input id="s-lon" inputmode="decimal" data-i18n-placeholder="ph_lon"></label>
         </div>
-        <p class="hint muted">Egyben is bemásolhatod, pl. „47.4979, 19.0402”.</p>
+        <p class="hint muted" data-i18n="s_paste_hint"></p>
         <div class="btn-row">
-          <button type="button" id="s-mapcenter">A térkép közepe</button>
-          <button type="button" id="s-geo" class="hidden">Saját helyem</button>
+          <button type="button" id="s-mapcenter" data-i18n="s_mapcenter"></button>
+          <button type="button" id="s-geo" class="hidden" data-i18n="s_geo"></button>
         </div>
         <div class="row2">
-          <label>Sugár (km)<input id="s-radius" type="number" min="1" max="463" step="1"></label>
-          <label>METAR állomás<input id="s-metar" maxlength="4" autocapitalize="characters" placeholder="pl. LHBP"></label>
+          <label><span id="s-radius-label"></span><input id="s-radius" type="number" min="1" step="1"></label>
+        </div>
+        <div class="field">
+          <span class="field-label" id="s-metar-label"><span data-i18n="s_metar"></span> <span class="muted" data-i18n="s_metar_sub"></span></span>
+          <button type="button" id="s-metar" class="picker" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="s-metar-label s-metar-name">
+            <span id="s-metar-name"></span><span class="chev" aria-hidden="true"></span>
+          </button>
+          <div id="s-metar-list" class="picker-list hidden" role="listbox" aria-labelledby="s-metar-label"></div>
+          <label id="s-metar-custom-row" class="hidden"><span data-i18n="s_icao"></span><input id="s-metar-custom" maxlength="4" autocapitalize="characters" data-i18n-placeholder="ph_icao"></label>
         </div>
       </fieldset>
       <fieldset>
-        <legend>Kijelzés (minden eszközön)</legend>
+        <legend data-i18n="s_weather"></legend>
         <div class="row2">
-          <label>Kiemelt gép váltása (mp)<input id="s-rotate" type="number" min="3" max="600" step="1"></label>
-          <label class="check"><input id="s-radar" type="checkbox"> Esőradar</label>
+          <label><span data-i18n="s_rotate"></span><input id="s-rotate" type="number" min="3" max="600" step="1"></label>
+          <label class="check"><input id="s-radar" type="checkbox"> <span data-i18n="s_radar"></span></label>
         </div>
+        <label id="s-clouds-row" class="check wide"><input id="s-clouds" type="checkbox"><span><span data-i18n="s_clouds"></span><small data-i18n="s_clouds_sub"></small></span></label>
       </fieldset>
       </div>
       <p id="s-msg" class="msg hidden"></p>
       <div class="btn-row end">
-        <button type="button" id="s-reset" class="ghost hidden">Visszaállítás (.env)</button>
-        <button type="button" id="s-cancel">Mégse</button>
-        <button type="submit" class="primary">Mentés</button>
+        <button type="button" id="s-reset" class="ghost hidden" data-i18n="s_reset"></button>
+        <button type="button" id="s-cancel" data-i18n="s_cancel"></button>
+        <button type="submit" class="primary" data-i18n="s_save"></button>
       </div>
     </form>
   </div>
 
   <div id="bright" class="overlay hidden">
     <div class="sheet">
-      <h2>Fényerő <span id="bright-val"></span></h2>
+      <h2><span data-i18n="bright_title"></span> <span id="bright-val"></span></h2>
       <input type="range" id="bright-range" min="5" max="100" step="1">
       <div class="presets">
         <button data-p="10">10%</button>
@@ -124,6 +156,7 @@
 
   <script id="ft-config" type="application/json">{{.Config}}</script>
   <script src="/static/vendor/leaflet/leaflet.js"></script>
+  <script src="/static/i18n.js?v={{.V}}"></script>
   <script src="/static/app.js?v={{.V}}"></script>
 </body>
 </html>

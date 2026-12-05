@@ -20,6 +20,7 @@ type Config struct {
 	Live             *Live
 	SettingsFile     string
 	SettingsEditable bool
+	SatelliteEnabled bool // EUMETSAT műholdképek: felhőréteg és élő műholdkép térkép
 
 	MapZoom float64 // 0 = automatikus: a térkép a figyelt kört tölti ki
 
@@ -149,11 +150,17 @@ func LoadConfig(configFile string) (*Config, error) {
 		UserAgent:         p.str("FT_USER_AGENT", "airspace-flighttracker/2.0 (personal hobby display)"),
 		SettingsFile:      p.str("FT_SETTINGS_FILE", "data/settings.json"),
 		SettingsEditable:  p.bool("FT_SETTINGS_EDITABLE", true),
+		SatelliteEnabled:  p.bool("FT_SATELLITE_ENABLED", true),
 	}
 	d := &c.Defaults
-	d.MetarStation = strings.ToUpper(p.str("FT_METAR_STATION", ""))
+	// AUTO = a figyelt terület közepéhez legközelebbi jelentő állomás; NONE = nincs METAR.
+	d.MetarStation = strings.ToUpper(p.str("FT_METAR_STATION", metarAuto))
+	if d.MetarStation == "NONE" {
+		d.MetarStation = ""
+	}
 	d.RotateSeconds = p.float("FT_ROTATE_SECONDS", 15)
 	d.RadarEnabled = p.bool("FT_RADAR_ENABLED", true)
+	d.CloudsEnabled = p.bool("FT_CLOUDS_ENABLED", false)
 
 	c.TileLayers, c.DefaultLayer = buildLayers(p)
 

@@ -33,6 +33,9 @@ type Tiles struct {
 func NewTiles(cfg *Config, client *http.Client) *Tiles {
 	t := &Tiles{cfg: cfg, client: client, sources: map[string]*tileSource{}}
 	for _, l := range cfg.TileLayers {
+		if l.Live != "" {
+			continue // időben változó műholdkép: a Satellite szolgálja ki
+		}
 		// A forrás URL-jének hash-e a mappanévben: ha egy réteg címe változik, nem keveredik a cache.
 		sum := sha1.Sum([]byte(l.URL))
 		t.sources[l.ID] = &tileSource{layer: l, root: filepath.Join(cfg.TileCacheDir, l.ID+"-"+hex.EncodeToString(sum[:])[:8])}
@@ -93,6 +96,11 @@ var errNoSeed = errors.New("ennek a térképnek a szolgáltatója nem engedi a t
 // Seed – előre letölti a környék csempéit (offline működéshez), a réteg felirat-rétegével együtt.
 func (t *Tiles) Seed(layer string, minZoom, maxZoom int, margin float64, delay time.Duration) error {
 	src := t.sources[layer]
+	for _, l := range t.cfg.TileLayers {
+		if l.ID == layer && l.Live != "" {
+			return fmt.Errorf("%s (%s: élő műholdkép, folyamatosan változik)", errNoSeed, layer)
+		}
+	}
 	if src == nil || src.layer.Overlay {
 		return fmt.Errorf("ismeretlen térkép: %q", layer)
 	}

@@ -167,6 +167,7 @@ type AircraftSnapshot struct {
 	Updated    *float64    `json:"updated"`
 	OK         bool        `json:"ok"`
 	Error      *string     `json:"error"`
+	ErrorCode  string      `json:"error_code,omitempty"` // a felület ebből a saját nyelvén írja ki a hibát
 	Aircraft   []*Aircraft `json:"aircraft"`
 	ServerTime float64     `json:"server_time"`
 	// A beállítások verziója: ha eltér attól, amivel a felület betöltődött, a felület újratölt.
@@ -188,7 +189,7 @@ func NewAircraftPoller(cfg *Config, client *http.Client) *AircraftPoller {
 		cfg:    cfg,
 		client: client,
 		trails: NewTrailTracker(cfg.TrailPoints, cfg.StaleAfter),
-		snap:   AircraftSnapshot{Error: &msg, Aircraft: []*Aircraft{}},
+		snap:   AircraftSnapshot{Error: &msg, ErrorCode: "no_data", Aircraft: []*Aircraft{}},
 	}
 }
 
@@ -203,10 +204,10 @@ func (p *AircraftPoller) Snapshot() AircraftSnapshot {
 }
 
 // reset – új helyszín vagy sugár: a régi gépek és nyomvonalak eldobása.
-func (p *AircraftPoller) reset(msg string) {
+func (p *AircraftPoller) reset(code, msg string) {
 	p.trails = NewTrailTracker(p.cfg.TrailPoints, p.cfg.StaleAfter)
 	p.mu.Lock()
-	p.snap = AircraftSnapshot{Error: &msg, Aircraft: []*Aircraft{}}
+	p.snap = AircraftSnapshot{Error: &msg, ErrorCode: code, Aircraft: []*Aircraft{}}
 	p.mu.Unlock()
 }
 
@@ -218,12 +219,12 @@ func (p *AircraftPoller) Run(ctx context.Context) {
 	for {
 		v, rev := p.cfg.Live.Get(), p.cfg.Live.Rev()
 		if v.CenterLat != last.CenterLat || v.CenterLon != last.CenterLon || v.RadiusKM != last.RadiusKM || v.HasCenter != last.HasCenter {
-			p.reset("Új helyszín – adatok betöltése…")
+			p.reset("location_changed", "Új helyszín – adatok betöltése…")
 			delay = interval
 		}
 		last = v
 		if !v.HasCenter {
-			p.reset("Nincs beállítva a figyelt terület közepe – állítsd be a ⚙ menüben")
+			p.reset("no_center", "Nincs beállítva a figyelt terület közepe – állítsd be a ⚙ menüben")
 			select { // várakozás, amíg a felületen be nem állítják
 			case <-ctx.Done():
 				return
@@ -250,6 +251,7 @@ func (p *AircraftPoller) Run(ctx context.Context) {
 			p.mu.Lock()
 			p.snap.OK = false // az előző gépek és időbélyeg megmarad
 			p.snap.Error = &msg
+			p.snap.ErrorCode = errorCode(err)
 			p.mu.Unlock()
 			delay = min(delay*2, time.Minute) // rate limit / hálózati hiba: visszavesz
 		}

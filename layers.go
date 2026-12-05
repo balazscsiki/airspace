@@ -17,7 +17,10 @@ type TileLayer struct {
 	Filter      string // CSS szűrő a felületen: "" vagy "darken" (világos térkép sötétítése)
 	NoSeed      bool   // a szolgáltató szabályzata tiltja a tömeges előtöltést (seed-tiles)
 	Overlay     bool   // csak felirat-réteg, önmagában nem választható
+	Live        string // időben változó műholdkép (satellite.go termék, pl. "geocolour"); a /sat proxyn jön
 }
+
+const attrEumetsat = `&copy; <a href="https://www.eumetsat.int/">EUMETSAT</a>`
 
 const esriBase = "https://server.arcgisonline.com/ArcGIS/rest/services/"
 
@@ -34,6 +37,8 @@ var builtinLayers = []TileLayer{
 		Attribution: attrEsri + " &mdash; Esri, HERE, Garmin, " + attrOSM, MaxZoom: 16},
 	{ID: "satellite", Name: "Műhold", URL: esriBase + "World_Imagery/MapServer/tile/{z}/{y}/{x}",
 		Attribution: attrEsri + " &mdash; Esri, Maxar, Earthstar Geographics", MaxZoom: 18, Labels: "places"},
+	{ID: "live-sat", Name: "Élő műholdkép (EUMETSAT)", Attribution: attrEumetsat, MaxZoom: 7,
+		Labels: "places", NoSeed: true, Live: "geocolour"},
 	{ID: "osm-dark", Name: "OpenStreetMap, sötétítve", URL: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
 		Attribution: attrOSM, MaxZoom: 19, Filter: "darken", NoSeed: true},
 	{ID: "topo", Name: "Domborzat (OpenTopoMap)", URL: "https://tile.opentopomap.org/{z}/{x}/{y}.png",
@@ -90,6 +95,7 @@ func buildLayers(p *envParser) (layers []TileLayer, def string) {
 		layers = append(layers, custom)
 		def = "custom"
 	}
+	satOn := p.bool("FT_SATELLITE_ENABLED", true)
 	seen := map[string]bool{}
 	for _, id := range wanted {
 		if seen[id] {
@@ -97,6 +103,9 @@ func buildLayers(p *envParser) (layers []TileLayer, def string) {
 		}
 		seen[id] = true
 		l := byID[id]
+		if l.Live != "" && !satOn {
+			continue // műholdképek kikapcsolva: az élő műholdkép sem kínálható
+		}
 		layers = append(layers, l)
 		if l.Labels != "" && !seen[l.Labels] {
 			seen[l.Labels] = true
