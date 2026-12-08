@@ -41,6 +41,7 @@ type FrontendConfig struct {
 	MinBrightness    int             `json:"min_brightness"`
 	RadarEnabled     bool            `json:"radar_enabled"`
 	CloudsAvailable  bool            `json:"clouds_available"` // EUMETSAT műholdképek engedélyezve
+	CloudsVersion    string          `json:"clouds_version"`   // a felhőcsempék URL-jében: új feldolgozásnál új URL
 	CloudsEnabled    bool            `json:"clouds_enabled"`
 	SettingsRev      int64           `json:"settings_rev"`
 	SettingsEditable bool            `json:"settings_editable"`
@@ -77,8 +78,9 @@ func (a *App) frontendLayers() []FrontendLayer {
 		return fl
 	}
 	var out []FrontendLayer
+	satOK := satAvailable(a.cfg) // a műhold látóterén kívül az élő műholdkép üres lenne: nem kínáljuk
 	for _, l := range a.cfg.TileLayers {
-		if l.Overlay {
+		if l.Overlay || (l.Live != "" && !satOK) {
 			continue
 		}
 		fl := conv(l)
@@ -177,7 +179,7 @@ func (a *App) index(w http.ResponseWriter, r *http.Request) {
 		RotateMS: int64(v.RotateSeconds * 1000), HoldMS: int64(a.cfg.HoldSeconds * 1000),
 		RotateSkipGround: a.cfg.RotateSkipGround, IdleRecenterMS: a.cfg.IdleRecenter.Milliseconds(),
 		LookupEnabled: a.cfg.LookupEnabled, BrightnessOn: a.cfg.BrightnessEnabled, MinBrightness: a.cfg.MinBrightness,
-		RadarEnabled: v.RadarEnabled, CloudsAvailable: a.cfg.SatelliteEnabled, CloudsEnabled: v.CloudsEnabled && a.cfg.SatelliteEnabled,
+		RadarEnabled: v.RadarEnabled, CloudsAvailable: satAvailable(a.cfg), CloudsVersion: cloudsVersion, CloudsEnabled: v.CloudsEnabled && satAvailable(a.cfg),
 		SettingsRev: rev, SettingsEditable: a.cfg.SettingsEditable,
 		GeocodeAvailable: a.geocoder != nil && a.cfg.SettingsEditable,
 	}

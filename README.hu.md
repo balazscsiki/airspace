@@ -155,16 +155,16 @@ Az ikon a gép fajtáját mutatja: utasszállító, nagy (széles törzsű) gép
 
 Az új európai meteorológiai műhold (MTG) képei az EUMETSAT nyilvános szolgáltatásából jönnek, API-kulcs nélkül. 10 percenként van új kép, kb. 30 perces késéssel, kb. 1–2 km-es felbontásban. A szerver 5 percenként megnézi, van-e újabb, a csempéket letölti és eltárolja (`FT_TILE_CACHE_DIR/sat-*`, csak a legutóbbi két időpontét). A böngésző így mindig a helyi szervertől kéri őket.
 
-- **Felhőréteg** (⚙ → Felhők): az infravörös képből a szerver áttetsző fehér felhőket készít, így bármelyik térkép fölé rakható, az esőradar alá. Éjjel-nappal működik. A magas, vastag felhőzetet (frontok, zivatarok) jól mutatja, az alacsony ködöt és rétegfelhőt viszont alig, mert az majdnem olyan meleg, mint a talaj.
+- **Felhőréteg** (⚙ → Felhők): az infravörös képből a szerver áttetsző fehér felhőket készít, így bármelyik térkép fölé rakható, az esőradar alá. Éjjel-nappal működik. A magas, vastag felhőzetet (frontok, zivatarok) jól mutatja. Az alacsony köd és rétegfelhő az infravörösön majdnem olyan meleg, mint a talaj (és ugyanolyan szürke, mint a havas hegyek), ezért nappal a szerver a felhőtípus-képet (Cloud Type RGB) is felhasználja, amin a vízfelhő és a hó különbözik. Az apró foltokat (napsütötte hómezők) kiszűri. A 8-as nagyítástól a nappali felhők szélét a 0,5 km-es látható csatorna rajzolja meg, így az alapértelmezett nagyításon is élesek. Éjjel a szerver csak az infravörös képet tölti le. Éjjel csak az infravörös számít, ilyenkor az alacsony felhő hiányzik; alkonyatkor, nagyon alacsony napállásnál a nappali rész elhalványul.
 - **Élő műholdkép** térkép: valódi színes kép (GeoColour), amin nappal minden felhő látszik, a köd is. Erősen belenagyítva elmosódik.
 
 Lite módban egyik sem jelenik meg.
 
-**Lefedettség:** az MTG műhold a 0. hosszúsági fok fölött áll, így a képei Európát, Afrikát, a Közel-Keletet és az Atlanti-óceánt fedik le. Keletebbre (pl. Délkelet-Ázsiában) és Amerikában mindkét réteg üres.
+**Lefedettség:** az MTG műhold a 0. hosszúsági fok fölött áll, így a képei Európát, Afrikát, a Közel-Keletet és az Atlanti-óceánt fedik le. Ha a figyelt terület közepe ennél messzebb van (pl. Délkelet-Ázsiában vagy Amerikában), a felhőréteg kapcsolója és az élő műholdkép térkép nem jelenik meg, és a szerver nem is kér le műholdképet.
 
 **Miért mutathat esőt a radar ott, ahol a felhőréteg üres:**
 
-- A felhőréteg az infravörös képből készül, ami csak a hideg (magas vagy vastag) felhőtetőket mutatja. Sok eső alacsony, viszonylag meleg rétegfelhőből (stratus, nimbostratus) hullik, ami az infravörösön majdnem olyan, mint a talaj.
+- Éjjel a felhőréteg csak az infravörös képből készül, ami csak a hideg (magas vagy vastag) felhőtetőket mutatja. Sok eső alacsony, viszonylag meleg rétegfelhőből (stratus, nimbostratus) hullik, ami az infravörösön majdnem olyan, mint a talaj.
 - A műholdkép kb. 30, a radar kb. 10 perc késésben van.
 - A radar a nagyon gyenge visszaverődést is mutatja (a színsáv bézs eleje), ami gyakran szitálás, vagy földet sem érő, elpárolgó csapadék.
 

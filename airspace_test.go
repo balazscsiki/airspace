@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -548,6 +550,19 @@ func TestTilesRejectNonImage(t *testing.T) {
 	}
 }
 
+func TestSunElevation(t *testing.T) {
+	noon := time.Date(2026, 12, 7, 11, 0, 0, 0, time.UTC) // Budapest, téli dél: kb. 19°
+	if e := sunElevation(47.5, 19.04, noon); e < 16 || e > 22 {
+		t.Errorf("téli dél: %.1f°", e)
+	}
+	if e := sunElevation(47.5, 19.04, time.Date(2026, 12, 7, 2, 0, 0, 0, time.UTC)); e > -40 {
+		t.Errorf("éjjel: %.1f°", e)
+	}
+	if !tileHasDaylight("2026-12-07T11:00:00Z", 7, 68, 45) || tileHasDaylight("2026-12-07T02:00:00Z", 7, 68, 45) {
+		t.Error("nappal kell, éjjel nem kell a nappali kép")
+	}
+}
+
 func TestSatellite(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.SatelliteEnabled = true
@@ -569,12 +584,48 @@ func TestSatellite(t *testing.T) {
 			if r.URL.Query().Get("time") == "" || r.URL.Query().Get("crs") != "EPSG:3857" {
 				t.Errorf("hiányos GetMap: %s", r.URL.RawQuery)
 			}
+			// A kért méret a szegéllyel együtt; a minták a csempe saját koordinátáiban (x - off).
+			size, _ := strconv.Atoi(r.URL.Query().Get("width"))
+			off := (size - 256) / 2
+			if r.URL.Query().Get("layers") == "mtg_fd:rgb_cloudtype" {
+				// nappali felhőtípus-kép: bal negyed alacsony rétegfelhő (türkiz), a második negyed havas hegy (zöld)
+				day := image.NewRGBA(image.Rect(0, 0, size, size))
+				for y := 0; y < size; y++ {
+					for x := 0; x < size; x++ {
+						c := color.RGBA{30, 30, 80, 255} // talaj
+						switch {
+						case x-off < 64:
+							c = color.RGBA{40, 135, 130, 255}
+						case x-off < 128:
+							c = color.RGBA{40, 210, 50, 255}
+						}
+						day.Set(x, y, c)
+					}
+				}
+				jpeg.Encode(w, day, &jpeg.Options{Quality: 95})
+				return
+			}
+			if r.URL.Query().Get("layers") == "mtg_fd:vis06_hrfi" {
+				// látható csatorna: csak a bal 40 képpont fényes – a rétegfelhő széle itt pontosabb, mint a felhőtípus-képen
+				vis := image.NewGray(image.Rect(0, 0, size, size))
+				for y := 0; y < size; y++ {
+					for x := 0; x < size; x++ {
+						g := uint8(30)
+						if x-off < 40 {
+							g = 200
+						}
+						vis.SetGray(x, y, color.Gray{Y: g})
+					}
+				}
+				png.Encode(w, vis)
+				return
+			}
 			// bal fele meleg talaj (sötét), jobb fele hideg felhő (világos)
-			img := image.NewGray(image.Rect(0, 0, 256, 256))
-			for y := 0; y < 256; y++ {
-				for x := 0; x < 256; x++ {
+			img := image.NewGray(image.Rect(0, 0, size, size))
+			for y := 0; y < size; y++ {
+				for x := 0; x < size; x++ {
 					g := uint8(60)
-					if x >= 128 {
+					if x-off >= 128 {
 						g = 200
 					}
 					img.SetGray(x, y, color.Gray{Y: g})
@@ -610,14 +661,36 @@ func TestSatellite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, a := img.At(10, 10).RGBA(); a != 0 {
-		t.Errorf("a talaj legyen átlátszó, alpha=%d", a)
+	if _, _, _, a := img.At(10, 10).RGBA(); a < 0xc000 {
+		t.Errorf("az alacsony rétegfelhő (nappali kép) is látsszon, alpha=%d", a)
+	}
+	if _, _, _, a := img.At(100, 10).RGBA(); a != 0 {
+		t.Errorf("a talaj és a hó legyen átlátszó, alpha=%d", a)
 	}
 	if _, _, _, a := img.At(200, 10).RGBA(); a < 0xc000 {
-		t.Errorf("a felhő legyen fedő, alpha=%d", a)
+		t.Errorf("a hideg felhő legyen fedő, alpha=%d", a)
 	}
-	if _, _, ok := sat.Tile("clouds", times["clouds"], 5, 17, 11); !ok || getMaps != 1 {
+	if _, _, ok := sat.Tile("clouds", times["clouds"], 5, 17, 11); !ok || getMaps != 2 {
 		t.Errorf("a második kérés a cache-ből jöjjön (GetMap: %d)", getMaps)
+	}
+
+	// z8: a látható csatorna is lejön, és az adja a nappali felhő szélét.
+	getMaps = 0
+	path, _, ok = sat.Tile("clouds", times["clouds"], 8, 135, 90)
+	if !ok || getMaps != 3 {
+		t.Fatalf("z8 felhőcsempe: ok=%v GetMap=%d", ok, getMaps)
+	}
+	f, _ = os.Open(path)
+	img, err = png.Decode(f)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, a := img.At(20, 10).RGBA(); a < 0xc000 {
+		t.Errorf("z8: a látható csatornán is fényes rétegfelhő látsszon, alpha=%d", a)
+	}
+	if _, _, _, a := img.At(55, 10).RGBA(); a != 0 {
+		t.Errorf("z8: a szélt a látható csatorna adja, alpha=%d", a)
 	}
 
 	// Ismeretlen időpont, túl nagy nagyítás, ismeretlen termék: nem kérhető (a proxy ne legyen nyitott archívum).
@@ -803,5 +876,45 @@ func TestGeocode(t *testing.T) {
 	}
 	if code, _ := get("q=x"); code != http.StatusBadRequest {
 		t.Errorf("túl rövid keresés: %d", code)
+	}
+}
+
+func TestSatCovers(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		lat, lon float64
+		want     bool
+	}{
+		{"Budapest", 47.50, 19.04, true}, {"Reykjavík", 64.15, -21.94, true}, {"Tromsø", 69.65, 18.96, true},
+		{"Dubai", 25.2, 55.27, true}, {"Kuala Lumpur", 3.15, 101.69, false}, {"New York", 40.71, -74.0, false},
+	} {
+		if got := satCovers(c.lat, c.lon); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}
+
+// Alkonyat előtt a látható csatorna sötétebb: a felhő a biztos felhőpontokhoz mérve így is felhő maradjon.
+func TestVisMaskAdapts(t *testing.T) {
+	for _, bright := range []uint8{100, 58} {
+		img := image.NewGray(image.Rect(0, 0, 64, 64))
+		cls := make([]float64, 64*64)
+		for y := 0; y < 64; y++ {
+			for x := 0; x < 64; x++ {
+				g := bright / 3 // talaj
+				if x < 32 {
+					g = bright
+					cls[y*64+x] = 1
+				}
+				img.SetGray(x, y, color.Gray{Y: g})
+			}
+		}
+		m := visMask(img, cls)
+		if m == nil || m[10] < 0.99 || m[50] != 0 {
+			t.Errorf("fényesség %d: felhő=%v talaj=%v", bright, m != nil && m[10] >= 0.99, m != nil && m[50] == 0)
+		}
+	}
+	if visMask(image.NewGray(image.Rect(0, 0, 64, 64)), make([]float64, 64*64)) != nil {
+		t.Error("biztos felhőpont nélkül ne legyen látható-csatornás maszk")
 	}
 }

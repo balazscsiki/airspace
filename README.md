@@ -204,18 +204,19 @@ Every 5 minutes the server checks for a newer image, then downloads and caches t
 - **Cloud layer** (⚙ → Clouds):
   - The server turns the infrared image into translucent white clouds. They sit above any map and below the rain radar.
   - It works day and night.
-  - It shows high, thick cloud (fronts, thunderstorms) well, but hardly shows low fog and stratus, which are almost as warm as the ground.
+  - It shows high, thick cloud (fronts, thunderstorms) well. Low fog and stratus are almost as warm as the ground (and as grey as snowy mountains) in infrared, so in daytime the server also uses the Cloud Type RGB image, where water cloud and snow look different. Small specks (sunlit snowfields) are filtered out. From zoom 8 the edges of daytime cloud come from the 0.5 km visible channel, so they stay sharp at the default zoom. At night the server fetches only the infrared image.
+  - At night only the infrared image counts, so low cloud is missing. At dusk, with a very low sun, the daytime part fades.
 - **Live satellite** map:
   - A true-colour image (GeoColour). In daytime it shows every cloud, fog included.
   - It gets blurry when you zoom in far.
 
 Lite mode shows neither.
 
-**Coverage:** the MTG satellite stands over 0° longitude, so the images cover Europe, Africa, the Middle East and the Atlantic. Farther east (e.g. South-East Asia) and in the Americas both layers stay empty.
+**Coverage:** the MTG satellite stands over 0° longitude, so the images cover Europe, Africa, the Middle East and the Atlantic. When the centre of the area is farther away (e.g. South-East Asia or the Americas), the cloud layer switch and the live satellite map are not offered, and the server does not fetch satellite images.
 
 **Why the radar can show rain where the cloud layer is empty:**
 
-- The cloud layer comes from the infrared image, which only shows cold (high or thick) cloud tops. A lot of rain falls from low, relatively warm layer clouds (stratus, nimbostratus) that look almost like the ground in infrared.
+- At night the cloud layer comes from the infrared image alone, which only shows cold (high or thick) cloud tops. A lot of rain falls from low, relatively warm layer clouds (stratus, nimbostratus) that look almost like the ground in infrared.
 - The satellite image is about 30 minutes behind, the radar about 10.
 - The radar also shows very weak returns (the beige edge of the colour bar), which are often drizzle or rain that evaporates before reaching the ground.
 

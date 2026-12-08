@@ -289,9 +289,9 @@
       }));
     }
     if (cloudsOn) {
-      cloudsLayer = swapTimeLayer(cloudsLayer, satTimes.clouds, (time) => L.tileLayer("/sat/clouds/{time}/{z}/{x}/{y}", {
+      cloudsLayer = swapTimeLayer(cloudsLayer, satTimes.clouds, (time) => L.tileLayer("/sat/clouds/{time}/{z}/{x}/{y}?v=" + encodeURIComponent(cfg.clouds_version || ""), {
         time,
-        maxNativeZoom: 7,
+        maxNativeZoom: 8, // z8-on a nappali felhők széle a 0,5 km-es látható csatornából jön
         maxZoom: cfg.tile_max_zoom,
         zIndex: 4, // a radar (5) alatt: az eső fontosabb
         opacity: 0.9,
