@@ -61,7 +61,7 @@ Ha nincs `-config` kapcsoló és `FT_CONFIG_FILE` sem, a munkakönyvtár `.env` 
 
 ## Beállítások
 
-**A figyelt terület közepének nincs alapértéke.** Megadható a `.env`-ben (`FT_CENTER_LAT`, `FT_CENTER_LON`), vagy ha ott üres, a felület induláskor a ⚙ Beállítások ablakával kéri be. Addig a szerver nem kér le adatot.
+**A figyelt terület közepe** a `.env`-ben adható meg (`FT_CENTER_LAT`, `FT_CENTER_LON`); a `.env.example` Budapest belvárosával indul. Ha ott üres, a felület induláskor a ⚙ Beállítások ablakával kéri be. Addig a szerver nem kér le adatot.
 
 ### ⚙ Beállítások menü
 
@@ -116,7 +116,7 @@ Az ikon a gép fajtáját mutatja: utasszállító, nagy (széles törzsű) gép
 
 | Változó | Alapérték | Leírás |
 |---|---|---|
-| `FT_CENTER_LAT`, `FT_CENTER_LON` | nincs | A figyelt terület közepe (tizedesfok, ponttal). Üresen a ⚙ menüben kell megadni |
+| `FT_CENTER_LAT`, `FT_CENTER_LON` | nincs (a `.env.example`-ben Budapest) | A figyelt terület közepe (tizedesfok, ponttal). Üresen a ⚙ menüben kell megadni |
 | `FT_LISTEN` | `127.0.0.1:8000` | Hol figyeljen. `0.0.0.0:8000` = a helyi hálózat más eszközeiről is elérhető |
 | `FT_RADIUS_KM` | 75 | Sugár km-ben (max. kb. 460) |
 | `FT_MAP_ZOOM` | automatikus | Alap nagyítás (0,5-ös lépés is lehet). Üresen vagy 0-val a figyelt kör kitölti a térképet, bármekkora a képernyő |

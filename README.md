@@ -66,7 +66,7 @@ Without `-config` or `FT_CONFIG_FILE`, the binary reads `.env` from the working 
 
 ## Settings
 
-**The centre of the watched area has no default.** Set it in `.env` (`FT_CENTER_LAT`, `FT_CENTER_LON`). If it is empty there, the UI opens the ⚙ Settings dialog at start and asks for it. Until then the server fetches no data.
+**The centre of the watched area** is set in `.env` (`FT_CENTER_LAT`, `FT_CENTER_LON`); `.env.example` starts with central Budapest. If it is empty there, the UI opens the ⚙ Settings dialog at start and asks for it. Until then the server fetches no data.
 
 ### ⚙ Settings menu
 
@@ -160,7 +160,7 @@ The kind comes from the ADS-B category. If the category is missing, it comes fro
 
 | Variable | Default | Description |
 |---|---|---|
-| `FT_CENTER_LAT`, `FT_CENTER_LON` | none | Centre of the area (decimal degrees, with a dot). If empty, set it in the ⚙ menu |
+| `FT_CENTER_LAT`, `FT_CENTER_LON` | none (Budapest in `.env.example`) | Centre of the area (decimal degrees, with a dot). If empty, set it in the ⚙ menu |
 | `FT_LISTEN` | `127.0.0.1:8000` | Listen address. `0.0.0.0:8000` makes it reachable from other devices on the local network |
 | `FT_RADIUS_KM` | 75 | Radius in km (max. about 460) |
 | `FT_MAP_ZOOM` | automatic | Default zoom (steps of 0.5 are allowed). Empty or 0: the circle fills the map on any screen size |
