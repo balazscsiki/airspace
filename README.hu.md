@@ -149,6 +149,7 @@ Az ikon a gép fajtáját mutatja: utasszállító, nagy (széles törzsű) gép
 | `FT_BRIGHTNESS_ENABLED` | 0 | Fényerő-állítás a felületről (☀ gomb). Csak Linuxon van értelme, ha a szerver ugyanazon a gépen fut, amelyiknek a kijelzőjét vezérli (`/sys/class/backlight`, írási joggal) |
 | `FT_BACKLIGHT_DIR` | `/sys/class/backlight` | A háttérvilágítás vezérlőjének helye |
 | `FT_MIN_BRIGHTNESS` | 5 | Ennél sötétebbre nem engedi a felület |
+| `FT_BRIGHTNESS_FILE` | data/brightness.json | Az automatikus fényerő beállításai (be/ki, nappali és éjszakai érték). A ☀ ablakban az **Automatikus** a térkép közepén mért napálláshoz igazodik: ha a Nap 6°-nál mélyebben van a látóhatár alatt, az éjszakai értéket, 10° fölött a nappalit állítja be, a kettő között fokozatosan vált. A kézi állítás addig marad meg, amíg a napállás tovább nem viszi a célértéket |
 | `FT_ADSBDB_URL`, `FT_OPENMETEO_URL`, `FT_METAR_URL`, `FT_RAINVIEWER_URL`, `FT_GEOCODE_URL` | a nyilvános címek | Haladó: saját példány vagy teszt mock |
 
 ## Műholdképek (EUMETSAT)
@@ -228,7 +229,7 @@ satellite.go     EUMETSAT műholdképek: legfrissebb időpont, csempe-proxy, inf
 lookup.go        adsbdb: típus, útvonal, fotó + cache
 layers.go        beépített térképek, FT_MAP_LAYERS / FT_TILE_URL feldolgozása
 tiles.go         térképcsempe-proxy rétegenként + seed
-brightness.go    háttérvilágítás (opcionális)
+brightness.go    háttérvilágítás és automatikus fényerő (opcionális)
 app.go           HTTP útvonalak, sablon, beágyazott fájlok
 airspace_test.go tesztek
 web/             felület (index.html, app.css, app.js, i18n.js = fordítások, Leaflet)

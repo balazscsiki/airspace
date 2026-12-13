@@ -71,6 +71,10 @@ func serve(cfg *Config, client *http.Client) {
 	if err == nil && cfg.GeocodeEnabled {
 		app.geocoder = NewGeocoder(client)
 	}
+	if err == nil && cfg.BrightnessEnabled {
+		app.autoBright = NewBrightnessAuto(cfg, app.backlight)
+		go app.autoBright.Run(ctx)
+	}
 	if err != nil {
 		log.Fatal(err)
 	}

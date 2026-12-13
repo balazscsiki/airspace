@@ -48,6 +48,7 @@ type Config struct {
 	BrightnessEnabled bool
 	BacklightDir      string
 	MinBrightness     int
+	BrightnessFile    string // az automatikus fényerő beállításai
 
 	UserAgent string
 }
@@ -148,6 +149,7 @@ func LoadConfig(configFile string) (*Config, error) {
 		BrightnessEnabled: p.bool("FT_BRIGHTNESS_ENABLED", false),
 		BacklightDir:      p.str("FT_BACKLIGHT_DIR", "/sys/class/backlight"),
 		MinBrightness:     p.int("FT_MIN_BRIGHTNESS", 5),
+		BrightnessFile:    p.str("FT_BRIGHTNESS_FILE", "data/brightness.json"),
 		UserAgent:         p.str("FT_USER_AGENT", "airspace-flighttracker/2.0 (personal hobby display)"),
 		SettingsFile:      p.str("FT_SETTINGS_FILE", "data/settings.json"),
 		SettingsEditable:  p.bool("FT_SETTINGS_EDITABLE", true),

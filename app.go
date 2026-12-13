@@ -94,17 +94,18 @@ func (a *App) frontendLayers() []FrontendLayer {
 }
 
 type App struct {
-	cfg       *Config
-	aircraft  *AircraftPoller
-	weather   *WeatherPoller
-	lookup    *Lookup
-	tiles     *Tiles
-	satellite *Satellite
-	geocoder  *Geocoder // nil = nincs helykeresés (FT_GEOCODE_ENABLED=0)
-	backlight Backlight
-	page      *template.Template
-	static    fs.FS
-	version   string // a statikus fájlok hash-e: cache-törés frissítéskor
+	cfg        *Config
+	aircraft   *AircraftPoller
+	weather    *WeatherPoller
+	lookup     *Lookup
+	tiles      *Tiles
+	satellite  *Satellite
+	geocoder   *Geocoder // nil = nincs helykeresés (FT_GEOCODE_ENABLED=0)
+	backlight  Backlight
+	autoBright *BrightnessAuto // nil, ha a fényerő nem állítható innen
+	page       *template.Template
+	static     fs.FS
+	version    string // a statikus fájlok hash-e: cache-törés frissítéskor
 }
 
 func NewApp(cfg *Config, aircraft *AircraftPoller, weather *WeatherPoller, lookup *Lookup, tiles *Tiles, sat *Satellite) (*App, error) {
@@ -245,14 +246,32 @@ func (a *App) photo(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) brightness(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
+		// {"percent": 40} – kézi állítás; {"auto": true, "day": 80, "night": 15} – automatika
 		var body struct {
 			Percent *float64 `json:"percent"`
+			Auto    *bool    `json:"auto"`
+			Day     *float64 `json:"day"`
+			Night   *float64 `json:"night"`
 		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&body); err != nil || body.Percent == nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "percent mező kell (0–100)"})
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&body); err != nil || (body.Percent == nil && body.Auto == nil) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "percent vagy auto mező kell"})
 			return
 		}
-		if err := a.backlight.Set(int(*body.Percent), a.cfg.MinBrightness); err != nil {
+		var err error
+		if body.Auto != nil && a.autoBright != nil {
+			s := a.autoBright.Get()
+			s.Auto = *body.Auto
+			if body.Day != nil {
+				s.Day = int(*body.Day)
+			}
+			if body.Night != nil {
+				s.Night = int(*body.Night)
+			}
+			_, err = a.autoBright.Set(s)
+		} else if body.Percent != nil {
+			err = a.backlight.Set(int(*body.Percent), a.cfg.MinBrightness)
+		}
+		if err != nil {
 			status := http.StatusServiceUnavailable
 			if errors.Is(err, errNoBacklight) {
 				status = http.StatusOK
@@ -266,7 +285,12 @@ func (a *App) brightness(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"available": false, "error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"available": true, "percent": p})
+	out := map[string]any{"available": true, "percent": p}
+	if a.autoBright != nil {
+		s := a.autoBright.Get()
+		out["auto"], out["day"], out["night"] = s.Auto, s.Day, s.Night
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (a *App) tile(w http.ResponseWriter, r *http.Request) {

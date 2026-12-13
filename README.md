@@ -193,6 +193,7 @@ The kind comes from the ADS-B category. If the category is missing, it comes fro
 | `FT_BRIGHTNESS_ENABLED` | 0 | Brightness control in the UI (☀ button). Only useful on Linux when the server runs on the machine whose display it controls (`/sys/class/backlight`, with write access) |
 | `FT_BACKLIGHT_DIR` | `/sys/class/backlight` | Location of the backlight controller |
 | `FT_MIN_BRIGHTNESS` | 5 | The UI does not go darker than this |
+| `FT_BRIGHTNESS_FILE` | data/brightness.json | Automatic brightness settings (on/off, day and night level). In the ☀ dialog, **Automatic** follows the sun at the map centre: the night level when the sun is more than 6° below the horizon, the day level above 10°, a smooth change in between. A manual change holds until the sun moves the target on |
 | `FT_ADSBDB_URL`, `FT_OPENMETEO_URL`, `FT_METAR_URL`, `FT_RAINVIEWER_URL`, `FT_GEOCODE_URL` | the public URLs | Advanced: your own instance or a test mock |
 
 ## Satellite images (EUMETSAT)
@@ -289,7 +290,7 @@ satellite.go     EUMETSAT satellite images: latest time, tile proxy, infrared �
 lookup.go        adsbdb: type, route, photo + cache
 layers.go        built-in maps, FT_MAP_LAYERS / FT_TILE_URL parsing
 tiles.go         map tile proxy per layer + seeding
-brightness.go    backlight (optional)
+brightness.go    backlight and automatic brightness (optional)
 app.go           HTTP routes, template, embedded files
 airspace_test.go tests
 web/             UI (index.html, app.css, app.js, i18n.js = translations, Leaflet)

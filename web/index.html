@@ -158,6 +158,13 @@
         <button data-p="60">60%</button>
         <button data-p="100">100%</button>
       </div>
+      <div id="bright-auto-box" class="hidden">
+        <label class="bright-check"><input id="bright-auto" type="checkbox"><span><span data-i18n="bright_auto"></span><small data-i18n="bright_auto_sub"></small></span></label>
+        <div id="bright-levels" class="bright-levels">
+          <label><span data-i18n="bright_day"></span> <b id="bright-day-val"></b><input type="range" id="bright-day" min="5" max="100" step="1"></label>
+          <label><span data-i18n="bright_night"></span> <b id="bright-night-val"></b><input type="range" id="bright-night" min="5" max="100" step="1"></label>
+        </div>
+      </div>
       <p id="bright-msg" class="muted hidden"></p>
     </div>
   </div>

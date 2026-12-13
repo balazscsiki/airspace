@@ -987,18 +987,57 @@
     msg.classList.toggle("hidden", !text);
   }
 
-  async function sendBrightness(p) {
+  async function postBrightness(body) {
     try {
       const r = await getJSON("/api/brightness", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ percent: p }),
+        body: JSON.stringify(body),
       });
       showBrightValue(r.percent);
+      showBrightAuto(r);
     } catch (e) {
       brightMessage(t("bright_failed"));
     }
   }
+  const sendBrightness = (p) => postBrightness({ percent: p });
+
+  // Automatikus fényerő (napállás szerint): csak ha a szerver támogatja (a válaszban van "auto").
+  const brightAuto = $("bright-auto");
+  const brightDay = $("bright-day");
+  const brightNight = $("bright-night");
+  brightDay.min = brightNight.min = String(cfg.min_brightness || 5);
+  let brightAutoTimer = null;
+
+  function showBrightAuto(r) {
+    const has = r && typeof r.auto === "boolean";
+    $("bright-auto-box").classList.toggle("hidden", !has);
+    if (!has) return;
+    brightAuto.checked = r.auto;
+    brightDay.value = String(r.day);
+    brightNight.value = String(r.night);
+    syncBrightAuto();
+  }
+
+  function syncBrightAuto() {
+    $("bright-levels").classList.toggle("off", !brightAuto.checked);
+    $("bright-day-val").textContent = `${brightDay.value}%`;
+    $("bright-night-val").textContent = `${brightNight.value}%`;
+  }
+
+  function sendBrightAuto() {
+    keepBrightOpen();
+    syncBrightAuto();
+    clearTimeout(brightAutoTimer);
+    brightAutoTimer = setTimeout(() => postBrightness({
+      auto: brightAuto.checked,
+      day: parseInt(brightDay.value, 10),
+      night: parseInt(brightNight.value, 10),
+    }), 250);
+  }
+  brightAuto.addEventListener("change", sendBrightAuto);
+  brightDay.addEventListener("input", sendBrightAuto);
+  brightNight.addEventListener("input", sendBrightAuto);
 
   async function openBrightness() {
     brightBox.classList.remove("hidden");
@@ -1008,6 +1047,7 @@
       const r = await getJSON("/api/brightness");
       if (!r.available) brightMessage(t("bright_unavailable"));
       showBrightValue(r.percent);
+      showBrightAuto(r);
     } catch (e) {
       brightMessage(t("bright_no_server"));
     }

@@ -159,6 +159,10 @@ window.I18N = {
     bright_failed: "Could not set the brightness.",
     bright_unavailable: "The brightness cannot be adjusted here.",
     bright_no_server: "The server is not responding.",
+    bright_auto: "Automatic",
+    bright_auto_sub: "Follows the sun at the map centre: bright by day, dim at night, gradual at dusk.",
+    bright_day: "Day",
+    bright_night: "Night",
 
     // térképek (a szerver magyar nevei helyett azonosító szerint)
     "layer_dark": "Dark",
@@ -337,6 +341,10 @@ window.I18N = {
     bright_failed: "Die Helligkeit konnte nicht eingestellt werden.",
     bright_unavailable: "Die Helligkeit ist hier nicht einstellbar.",
     bright_no_server: "Der Server antwortet nicht.",
+    bright_auto: "Automatisch",
+    bright_auto_sub: "Folgt dem Sonnenstand in der Kartenmitte: tagsüber hell, nachts gedimmt, in der Dämmerung allmählich.",
+    bright_day: "Tag",
+    bright_night: "Nacht",
 
     "layer_dark": "Dunkel",
     "layer_dark-plain": "Dunkel, ohne Beschriftung",
@@ -516,6 +524,10 @@ window.I18N = {
     bright_failed: "Nem sikerült beállítani a fényerőt.",
     bright_unavailable: "Itt nem állítható a fényerő.",
     bright_no_server: "A szerver nem válaszol.",
+    bright_auto: "Automatikus",
+    bright_auto_sub: "A térkép közepén mért napálláshoz igazodik: nappal világos, éjjel halvány, szürkületkor fokozatosan vált.",
+    bright_day: "Nappal",
+    bright_night: "Éjjel",
 
     "layer_dark": "Sötét",
     "layer_dark-plain": "Sötét, feliratok nélkül",

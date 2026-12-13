@@ -29,7 +29,7 @@ func testConfig(t *testing.T) *Config {
 		ListSize: 8, HoldSeconds: 45, RotateSkipGround: true,
 		WeatherPoll: time.Minute, LookupEnabled: true,
 		CacheDir: filepath.Join(dir, "cache"), TileCacheDir: filepath.Join(dir, "tiles"), TileMaxZoom: 13,
-		BacklightDir: filepath.Join(dir, "backlight"), MinBrightness: 5, UserAgent: "test",
+		BacklightDir: filepath.Join(dir, "backlight"), MinBrightness: 5, UserAgent: "test", BrightnessFile: filepath.Join(dir, "brightness.json"),
 		BrightnessEnabled: true, IdleRecenter: 90 * time.Second,
 		TileLayers: builtinTestLayers(), DefaultLayer: "dark",
 	}
@@ -924,5 +924,60 @@ func TestNextPoll(t *testing.T) {
 	if nextPoll(10*time.Minute, true) != retryAfterError || nextPoll(10*time.Minute, false) != 10*time.Minute ||
 		nextPoll(30*time.Second, true) != 30*time.Second {
 		t.Error("nextPoll")
+	}
+}
+
+// Automatikus fényerő: éjjel az éjszakai, nappal a nappali érték; a kézi állítás megmarad, amíg a cél nem változik.
+func TestBrightnessAuto(t *testing.T) {
+	cfg := testConfig(t)
+	v := cfg.Live.Get()
+	v.HasCenter, v.CenterLat, v.CenterLon = true, 47.5, 19.04
+	if err := cfg.Live.Set(v); err != nil {
+		t.Fatal(err)
+	}
+	dev := filepath.Join(cfg.BacklightDir, "intel_backlight")
+	os.MkdirAll(dev, 0o755)
+	os.WriteFile(filepath.Join(dev, "max_brightness"), []byte("100\n"), 0o644)
+	os.WriteFile(filepath.Join(dev, "brightness"), []byte("100\n"), 0o644)
+	b := Backlight{dir: cfg.BacklightDir}
+	read := func() int { p, _ := b.Percent(); return p }
+
+	a := NewBrightnessAuto(cfg, b)
+	if _, err := a.Set(AutoBrightness{Auto: true, Day: 90, Night: 20}); err != nil {
+		t.Fatal(err)
+	}
+	night := time.Date(2026, 12, 13, 22, 0, 0, 0, time.UTC)
+	noon := time.Date(2026, 12, 13, 11, 0, 0, 0, time.UTC)
+	dusk := time.Date(2026, 12, 13, 15, 10, 0, 0, time.UTC) // Budapest, december: kb. -3°
+	if a.Target(night) != 20 || a.Target(noon) != 90 {
+		t.Fatalf("cél: éjjel %d, délben %d", a.Target(night), a.Target(noon))
+	}
+	if d := a.Target(dusk); d <= 20 || d >= 90 {
+		t.Errorf("szürkületkor átmenet kell: %d", d)
+	}
+	a.apply(night)
+	if read() != 20 {
+		t.Fatalf("éjjel: %d", read())
+	}
+	b.Set(50, 5) // kézi állítás
+	a.apply(night.Add(time.Minute))
+	if read() != 50 {
+		t.Errorf("a kézi állítás maradjon meg, amíg a cél nem változik: %d", read())
+	}
+	a.apply(noon)
+	if read() != 90 {
+		t.Errorf("nappal: %d", read())
+	}
+
+	// A beállítás újraindítás után is megmarad.
+	if s := NewBrightnessAuto(cfg, b).Get(); !s.Auto || s.Day != 90 || s.Night != 20 {
+		t.Errorf("mentett állapot: %+v", s)
+	}
+	// Kikapcsolva nem nyúl hozzá.
+	a.Set(AutoBrightness{Auto: false, Day: 90, Night: 20})
+	b.Set(40, 5)
+	a.apply(night)
+	if read() != 40 {
+		t.Errorf("kikapcsolt automatika: %d", read())
 	}
 }
