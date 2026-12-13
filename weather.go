@@ -90,6 +90,18 @@ type WeatherPoller struct {
 	snap   WeatherSnapshot
 
 	stations metarStations // a beállítások METAR-választójához
+	failed   bool          // az utolsó lekérés valamelyik része sikertelen volt: hamarabb próbáljuk újra
+}
+
+// retryAfterError – hiba után ennyi idő múlva próbálkozunk újra (pl. ha induláskor még nincs hálózat).
+const retryAfterError = time.Minute
+
+// nextPoll – a következő lekérésig hátralévő idő: hiba után legfeljebb retryAfterError.
+func nextPoll(interval time.Duration, failed bool) time.Duration {
+	if failed && interval > retryAfterError {
+		return retryAfterError
+	}
+	return interval
 }
 
 // MetarStations – a pont körüli, éppen jelentő METAR-állomások távolság szerint.
@@ -110,6 +122,12 @@ func (w *WeatherPoller) Snapshot() WeatherSnapshot {
 }
 
 // pollOnce – egy lekérési kör; false, ha közben megváltoztak a beállítások (az eredményt eldobja).
+func (w *WeatherPoller) hasFailed() bool {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.failed
+}
+
 func (w *WeatherPoller) pollOnce() bool {
 	v, rev := w.cfg.Live.Get(), w.cfg.Live.Rev()
 	errs := map[string]string{}
@@ -155,6 +173,7 @@ func (w *WeatherPoller) pollOnce() bool {
 	}
 	w.snap.Errors = errs
 	w.snap.Updated = &updated
+	w.failed = len(errs) > 0
 	return true
 }
 
@@ -172,7 +191,7 @@ func (w *WeatherPoller) Run(ctx context.Context) {
 			w.mu.Lock()
 			w.snap = WeatherSnapshot{Errors: map[string]string{}}
 			w.mu.Unlock()
-		case <-time.After(w.cfg.WeatherPoll):
+		case <-time.After(nextPoll(w.cfg.WeatherPoll, w.hasFailed())):
 		}
 	}
 }

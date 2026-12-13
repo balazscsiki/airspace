@@ -163,11 +163,14 @@ func normalizeSatTime(t string) string {
 	return t
 }
 
-func (s *Satellite) pollOnce() {
+// pollOnce – a termékek legújabb időpontja; false, ha valamelyik nem kérhető le.
+func (s *Satellite) pollOnce() bool {
+	ok := true
 	for _, id := range s.wanted() {
 		t, err := s.latestTime(satProducts[id])
 		if err != nil {
 			log.Printf("műholdkép időpontja (%s) nem kérhető le: %v", id, err)
+			ok = false
 			continue
 		}
 		s.mu.Lock()
@@ -181,21 +184,22 @@ func (s *Satellite) pollOnce() {
 		s.mu.Unlock()
 		s.prune(id, keep)
 	}
+	return ok
 }
 
-// Run – időpont-frissítés 5 percenként; beállításváltáskor (pl. a felhőréteg bekapcsolásakor) azonnal.
+// Run – időpont-frissítés 5 percenként (hiba után percenként); beállításváltáskor (pl. a felhőréteg bekapcsolásakor) azonnal.
 func (s *Satellite) Run(ctx context.Context) {
 	if !s.cfg.SatelliteEnabled {
 		return
 	}
 	changed := s.cfg.Live.Subscribe()
 	for {
-		s.pollOnce()
+		ok := s.pollOnce()
 		select {
 		case <-ctx.Done():
 			return
 		case <-changed:
-		case <-time.After(satPollInterval):
+		case <-time.After(nextPoll(satPollInterval, !ok)):
 		}
 	}
 }

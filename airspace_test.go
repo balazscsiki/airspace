@@ -918,3 +918,11 @@ func TestVisMaskAdapts(t *testing.T) {
 		t.Error("biztos felhőpont nélkül ne legyen látható-csatornás maszk")
 	}
 }
+
+// Hiba után (pl. induláskor még nincs hálózat) ne kelljen a teljes időközt kivárni.
+func TestNextPoll(t *testing.T) {
+	if nextPoll(10*time.Minute, true) != retryAfterError || nextPoll(10*time.Minute, false) != 10*time.Minute ||
+		nextPoll(30*time.Second, true) != 30*time.Second {
+		t.Error("nextPoll")
+	}
+}
