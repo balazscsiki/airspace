@@ -170,7 +170,9 @@ body.panel-closed #panel, body.layout-compact #panel { display: none; }
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
+  scrollbar-width: none; /* görgetősáv nélkül: érintéssel/egérgörgővel görgethető */
 }
+.list-scroll::-webkit-scrollbar { display: none; }
 .ac-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
 .ac-table th {
   position: sticky;
