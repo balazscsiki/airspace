@@ -298,3 +298,7 @@ scripts/         build.sh, dev.sh, fetch-vendor.sh
 ```
 
 The frontend (`web/static/app.js`) depends on the backend's JSON format. If you rename an API field, change both sides.
+
+## License
+
+[MIT](LICENSE). The license covers this code only. The data sources and map tiles (adsb.fi, adsb.lol, Open-Meteo, aviationweather.gov, RainViewer, EUMETSAT, OpenStreetMap, Esri and the others under [Data sources](#data-sources) and [Maps](#maps)) keep their own terms, which apply to whoever runs the server. The bundled Leaflet is BSD-2-Clause.

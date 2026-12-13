@@ -237,3 +237,7 @@ scripts/         build.sh, dev.sh, fetch-vendor.sh
 ```
 
 A frontend (`web/static/app.js`) a backend JSON-formátumára épül: ha egy API-mezőt átnevezel, mindkét oldalon módosítani kell.
+
+## Licenc
+
+[MIT](LICENSE). A licenc csak erre a kódra vonatkozik. Az adatforrásoknak és a térképcsempéknek (adsb.fi, adsb.lol, Open-Meteo, aviationweather.gov, RainViewer, EUMETSAT, OpenStreetMap, Esri és a többi, lásd [Adatforrások](#adatforrások) és [Térképek](#térképek)) saját felhasználási feltételeik vannak, ezek arra vonatkoznak, aki a szervert futtatja. A beépített Leaflet BSD-2-Clause licencű.
